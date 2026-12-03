@@ -115,7 +115,9 @@ def register(add, config, connection) -> None:
     notes_lock = threading.Lock()  # these tools run alongside each other
 
     def record_finding(
-        text: str, image_ids: Optional[List[str]] = None, state_ids: Optional[List[str]] = None
+        text: str,
+        image_ids: Optional[List[str]] = None,
+        state_ids: Optional[List[str]] = None,
     ) -> dict:
         """Save something you have learned, so it outlives this session.
 
@@ -141,9 +143,19 @@ def register(add, config, connection) -> None:
             )
         image_ids, state_ids = list(image_ids or []), list(state_ids or [])
         if len(image_ids) + len(state_ids) > MAX_FINDING_IDS:
-            raise ToolError(f"At most {MAX_FINDING_IDS} image and state ids per finding.")
-        missing = [i for i in image_ids if not (_IMAGE_ID.match(i) and (images_dir / f"{i}.tif").is_file())]
-        missing += [i for i in state_ids if not (_STATE_ID.match(i) and (states_dir / f"{i}.yml").is_file())]
+            raise ToolError(
+                f"At most {MAX_FINDING_IDS} image and state ids per finding."
+            )
+        missing = [
+            i
+            for i in image_ids
+            if not (_IMAGE_ID.match(i) and (images_dir / f"{i}.tif").is_file())
+        ]
+        missing += [
+            i
+            for i in state_ids
+            if not (_STATE_ID.match(i) and (states_dir / f"{i}.yml").is_file())
+        ]
         if missing:
             raise ToolError(
                 f"No image or state with id {', '.join(map(repr, missing))}; "

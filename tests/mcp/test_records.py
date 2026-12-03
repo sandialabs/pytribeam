@@ -41,7 +41,13 @@ def _checkerboard(size=256, cell=16, low=40, high=200, dtype=np.uint8):
 def _blur(data, passes=6):
     out = data.astype(np.float64)
     for _ in range(passes):
-        out = (out + np.roll(out, 1, 0) + np.roll(out, -1, 0) + np.roll(out, 1, 1) + np.roll(out, -1, 1)) / 5
+        out = (
+            out
+            + np.roll(out, 1, 0)
+            + np.roll(out, -1, 0)
+            + np.roll(out, 1, 1)
+            + np.roll(out, -1, 1)
+        ) / 5
     return out.astype(data.dtype)
 
 
@@ -63,7 +69,9 @@ def test_next_path_ignores_other_suffixes(tmp_path):
 def test_snapshot_saves_and_acted_reports_changes(tmp_path, monkeypatch):
     queue = [state.load(STATE_DIR / "s0001.yml"), state.load(STATE_DIR / "s0002.yml")]
     monkeypatch.setattr(connection_module, "_connect", lambda config: object())
-    monkeypatch.setattr(_helpers, "_capture", lambda m, d: {**queue.pop(0), "description": d})
+    monkeypatch.setattr(
+        _helpers, "_capture", lambda m, d: {**queue.pop(0), "description": d}
+    )
     conn = MicroscopeConnection(ServerConfig(project_dir=tmp_path))
 
     before = _helpers.snapshot(conn, tmp_path, "before")
@@ -82,7 +90,9 @@ def test_snapshot_saves_and_acted_reports_changes(tmp_path, monkeypatch):
 
 def test_snapshot_refuses_an_empty_capture(tmp_path, monkeypatch):
     monkeypatch.setattr(connection_module, "_connect", lambda config: object())
-    monkeypatch.setattr(_helpers, "_capture", lambda m, d: {"values": {}, "read_errors": {}})
+    monkeypatch.setattr(
+        _helpers, "_capture", lambda m, d: {"values": {}, "read_errors": {}}
+    )
     conn = MicroscopeConnection(ServerConfig(project_dir=tmp_path))
     with conn.use():
         pass
@@ -101,7 +111,7 @@ tifffile = pytest.importorskip("tifffile")  # a scikit-image dependency
 )
 def test_load_keeps_16_bit_depth(tmp_path, layout):
     """Pillow opens a 16-bit RGB TIFF as 8-bit "RGB"; the loader must not."""
-    gray = (np.arange(48 * 64, dtype=np.uint16).reshape(48, 64) * 20)
+    gray = np.arange(48 * 64, dtype=np.uint16).reshape(48, 64) * 20
     data = {
         "gray": gray,
         "rgb": np.stack([gray, gray, gray], axis=-1),
@@ -205,7 +215,10 @@ def test_stats_16bit_uses_the_16bit_range():
 def test_sharpness_is_higher_for_a_sharper_image():
     sharp = _checkerboard()
     blurred = _blur(sharp)
-    assert _images.stats(sharp, 8)["sharpness"] > 2 * _images.stats(blurred, 8)["sharpness"]
+    assert (
+        _images.stats(sharp, 8)["sharpness"]
+        > 2 * _images.stats(blurred, 8)["sharpness"]
+    )
 
 
 def test_sharpness_does_not_depend_on_brightness():
@@ -249,14 +262,21 @@ def test_grid_cells_are_in_full_image_pixels():
     grid = info["grid"]
     assert (grid["columns"], grid["rows"]) == (8, 4)
     assert grid["cells"]["A1"] == {"left": 100, "top": 50, "width": 128, "height": 128}
-    assert grid["cells"]["H4"] == {"left": 100 + 896, "top": 50 + 384, "width": 128, "height": 128}
+    assert grid["cells"]["H4"] == {
+        "left": 100 + 896,
+        "top": 50 + 384,
+        "width": 128,
+        "height": 128,
+    }
     assert _decode(png).ndim == 3  # drawn in colour on the preview
 
 
 # --- crop ------------------------------------------------------------------
 def test_crop_bounds():
     data = np.arange(100 * 200).reshape(100, 200)
-    out, bounds = _images.crop(data, {"left": 0.5, "top": 0.25, "width": 0.25, "height": 0.5})
+    out, bounds = _images.crop(
+        data, {"left": 0.5, "top": 0.25, "width": 0.25, "height": 0.5}
+    )
     assert bounds == {"left": 100, "top": 25, "width": 50, "height": 50}
     assert out[0, 0] == data[25, 100]
 
@@ -324,7 +344,11 @@ async def test_image_tools_are_read_only(server):
     async with Client(server) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
     assert set(tools) == {
-        "list_states", "list_images", "view_image", "record_finding", "list_findings"
+        "list_states",
+        "list_images",
+        "view_image",
+        "record_finding",
+        "list_findings",
     }
     assert all(
         t.annotations.read_only_hint for n, t in tools.items() if n != "record_finding"
@@ -336,7 +360,9 @@ async def test_image_tools_are_read_only(server):
 async def test_list_images(server):
     async with Client(server) as client:
         listing = json.loads((await _call(client, "list_images")).content[0].text)
-        limited = json.loads((await _call(client, "list_images", {"limit": 2})).content[0].text)
+        limited = json.loads(
+            (await _call(client, "list_images", {"limit": 2})).content[0].text
+        )
     assert listing["total"] == 3
     assert [i["image_id"] for i in listing["images"]] == ["i0001", "i0002", "i0003"]
     first = listing["images"][0]
@@ -369,7 +395,12 @@ async def test_view_image_region_and_grid(server):
             client, "view_image", {"image_id": "i0003", "region": region, "grid": True}
         )
     record = json.loads(result.content[0].text)
-    assert record["preview"]["region_px"] == {"left": 128, "top": 128, "width": 64, "height": 64}
+    assert record["preview"]["region_px"] == {
+        "left": 128,
+        "top": 128,
+        "width": 64,
+        "height": 64,
+    }
     assert record["preview"]["width"] == 64  # a small region is shown at full detail
     assert record["preview"]["grid"]["cells"]["A1"]["left"] == 128
 
@@ -387,17 +418,21 @@ async def test_bad_region_reaches_the_agent(server):
     async with Client(server) as client:
         result = await client.call_tool(
             "view_image",
-            {"image_id": "i0001", "region": {"left": 0.9, "top": 0, "width": 0.5, "height": 0.5}},
+            {
+                "image_id": "i0001",
+                "region": {"left": 0.9, "top": 0, "width": 0.5, "height": 0.5},
+            },
         )
     assert result.is_error and "past the image" in result.content[0].text
-
 
 
 @pytest.mark.anyio
 async def test_view_image_png_on_request(server):
     async with Client(server) as client:
         result = await _call(
-            client, "view_image", {"image_id": "i0001", "max_px": 64, "preview_format": "png"}
+            client,
+            "view_image",
+            {"image_id": "i0001", "max_px": 64, "preview_format": "png"},
         )
     picture = result.content[1]
     assert picture.mime_type == "image/png"
@@ -455,7 +490,9 @@ async def test_findings_outlive_the_server(project):
         )
     second = build_server(project, modules=(records,))
     async with Client(second) as client:
-        await _call(client, "record_finding", {"text": "Code 2 not in the right edge column."})
+        await _call(
+            client, "record_finding", {"text": "Code 2 not in the right edge column."}
+        )
         listing = json.loads((await _call(client, "list_findings")).content[0].text)
 
     first_note = json.loads(recorded.content[0].text)
@@ -492,7 +529,9 @@ async def test_list_findings_limit_and_empty(server):
         empty = json.loads((await _call(client, "list_findings")).content[0].text)
         for n in range(5):
             await _call(client, "record_finding", {"text": f"finding {n}"})
-        last_two = json.loads((await _call(client, "list_findings", {"limit": 2})).content[0].text)
+        last_two = json.loads(
+            (await _call(client, "list_findings", {"limit": 2})).content[0].text
+        )
     assert empty == {"total": 0, "findings": []}
     assert last_two["total"] == 5
     assert [f["text"] for f in last_two["findings"]] == ["finding 3", "finding 4"]

@@ -156,12 +156,16 @@ def stats(data: np.ndarray, bits: int) -> Dict[str, float]:
         "p99": float(p99),
         "clipped_low_frac": round(float(np.mean(flat == 0)), 6),
         "clipped_high_frac": round(float(np.mean(flat == top)), 6),
-        "sharpness": round(float(lap.var()) / mean_sq, 6) if mean_sq and lap.size else 0.0,
+        "sharpness": round(float(lap.var()) / mean_sq, 6)
+        if mean_sq and lap.size
+        else 0.0,
         "subsampled": subsampled,
     }
 
 
-def crop(data: np.ndarray, region: Optional[Region]) -> Tuple[np.ndarray, Dict[str, int]]:
+def crop(
+    data: np.ndarray, region: Optional[Region]
+) -> Tuple[np.ndarray, Dict[str, int]]:
     """Cut *region* out of *data*; returns the crop and its pixel bounds.
 
     Raises ``ValueError`` for a region outside 0-1 or smaller than
@@ -174,7 +178,9 @@ def crop(data: np.ndarray, region: Optional[Region]) -> Tuple[np.ndarray, Dict[s
     keys = ("left", "top", "width", "height")
     missing = [k for k in keys if k not in region]
     if missing:
-        raise ValueError(f"region needs {', '.join(keys)}; missing {', '.join(missing)}.")
+        raise ValueError(
+            f"region needs {', '.join(keys)}; missing {', '.join(missing)}."
+        )
     left, top, w, h = (float(region[k]) for k in keys)
     if not (0 <= left < 1 and 0 <= top < 1 and w > 0 and h > 0):
         raise ValueError(
@@ -182,7 +188,9 @@ def crop(data: np.ndarray, region: Optional[Region]) -> Tuple[np.ndarray, Dict[s
             "width, height > 0."
         )
     if left + w > 1 + 1e-9 or top + h > 1 + 1e-9:
-        raise ValueError("region extends past the image: left + width and top + height must be <= 1.")
+        raise ValueError(
+            "region extends past the image: left + width and top + height must be <= 1."
+        )
 
     x0, y0 = int(round(left * width)), int(round(top * height))
     x1 = min(width, int(round((left + w) * width)))
@@ -192,7 +200,12 @@ def crop(data: np.ndarray, region: Optional[Region]) -> Tuple[np.ndarray, Dict[s
             f"region is {x1 - x0}x{y1 - y0} px; it must be at least "
             f"{MIN_REGION_PX} px on each side."
         )
-    return data[y0:y1, x0:x1], {"left": x0, "top": y0, "width": x1 - x0, "height": y1 - y0}
+    return data[y0:y1, x0:x1], {
+        "left": x0,
+        "top": y0,
+        "width": x1 - x0,
+        "height": y1 - y0,
+    }
 
 
 def to_8bit(data: np.ndarray, bits: int) -> Tuple[np.ndarray, str]:
@@ -204,7 +217,10 @@ def to_8bit(data: np.ndarray, bits: int) -> Tuple[np.ndarray, str]:
 
 def _grid_labels(n: int) -> List[str]:
     letters = string.ascii_uppercase
-    return [letters[i] if i < 26 else letters[i // 26 - 1] + letters[i % 26] for i in range(n)]
+    return [
+        letters[i] if i < 26 else letters[i // 26 - 1] + letters[i % 26]
+        for i in range(n)
+    ]
 
 
 def preview(
@@ -284,7 +300,9 @@ def preview(
     elif fmt == "jpeg":
         img.save(buffer, format="JPEG", quality=JPEG_QUALITY)
     else:
-        raise ValueError(f"preview format must be one of {PREVIEW_FORMATS}, got {fmt!r}")
+        raise ValueError(
+            f"preview format must be one of {PREVIEW_FORMATS}, got {fmt!r}"
+        )
     info["format"] = fmt
     info["bytes"] = buffer.tell()
     return buffer.getvalue(), info

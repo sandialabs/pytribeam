@@ -106,10 +106,15 @@ def http_server(tmp_path, env):
     log = open(tmp_path / "server.stderr", "w")
     process = subprocess.Popen(
         [
-            sys.executable, "-m", "pytribeam.mcp",
-            "--transport", "http",
-            "--http-port", str(port),
-            "--project-dir", str(tmp_path / "project"),
+            sys.executable,
+            "-m",
+            "pytribeam.mcp",
+            "--transport",
+            "http",
+            "--http-port",
+            str(port),
+            "--project-dir",
+            str(tmp_path / "project"),
         ],
         env=env,
         stdout=subprocess.DEVNULL,
@@ -146,12 +151,22 @@ async def test_http_transport_and_token_gate(http_server):
     assert no_token.status_code == 401 and wrong_token.status_code == 401
 
     authed = httpx2.AsyncClient(headers={"Authorization": f"Bearer {TOKEN}"})
-    async with authed, Client(streamable_http_client(f"{http_server}/mcp", http_client=authed)) as client:
+    async with authed, Client(
+        streamable_http_client(f"{http_server}/mcp", http_client=authed)
+    ) as client:
         tools = {t.name for t in (await client.list_tools()).tools}
         result = await client.call_tool("ping", {"message": "over http"})
     assert tools == {
-        "ping", "get_server_info", "check_connection", "reconnect",
-        "get_recent_activity", "list_states", "list_images", "view_image",
-        "read_userguide", "record_finding", "list_findings",
+        "ping",
+        "get_server_info",
+        "check_connection",
+        "reconnect",
+        "get_recent_activity",
+        "list_states",
+        "list_images",
+        "view_image",
+        "read_userguide",
+        "record_finding",
+        "list_findings",
     }  # tier 0 by default
     assert json.loads(result.content[0].text)["echo"] == "over http"

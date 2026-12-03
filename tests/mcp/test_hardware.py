@@ -221,7 +221,9 @@ async def test_annotations_are_honest(server):
     ],
 )
 async def test_ion_probes_need_tier_5(tmp_path, scope, monkeypatch, tool, args):
-    monkeypatch.setattr(hardware, "_imaging_limits", lambda m, beam: {"hfw_mm": {"min": 0, "max": 1}})
+    monkeypatch.setattr(
+        hardware, "_imaging_limits", lambda m, beam: {"hfw_mm": {"min": 0, "max": 1}}
+    )
     config = ServerConfig(max_tier=4, project_dir=tmp_path)
     before = scope.snapshot()
     async with Client(build_server(config, modules=(hardware,))) as client:
@@ -276,7 +278,9 @@ async def test_detector_types_restores_on_failure(server, scope):
     scope.imaging.view = 3
     before = scope.snapshot()
     async with Client(server) as client:
-        message = await _refused(client, "get_available_detector_types", {"beam": "ion"})
+        message = await _refused(
+            client, "get_available_detector_types", {"beam": "ion"}
+        )
         # An unexpected error reaches the agent by type and message (M2).
         assert "failed unexpectedly: RuntimeError: detector server crashed" in message
         scope.fail = None
@@ -299,7 +303,9 @@ async def test_restore_failure_is_refused_and_not_cached(server, scope):
     fails, and nothing is cached as if it had worked."""
     scope.fail_restore = True
     async with Client(server) as client:
-        message = await _refused(client, "get_available_detector_types", {"beam": "ion"})
+        message = await _refused(
+            client, "get_available_detector_types", {"beam": "ion"}
+        )
     assert "could not restore it" in message and "clear_fault" in message
     assert scope.calls == {"types": 1}
 
@@ -309,7 +315,9 @@ async def test_detector_modes(server, scope):
     before = scope.snapshot()
     async with Client(server) as client:
         first = await _call(client, "get_available_detector_modes", {"detector": "ETD"})
-        second = await _call(client, "get_available_detector_modes", {"detector": "ETD"})
+        second = await _call(
+            client, "get_available_detector_modes", {"detector": "ETD"}
+        )
     assert first == {
         "beam": "electron",
         "detector": "ETD",
@@ -359,7 +367,9 @@ async def test_insertable_detectors_from_the_ion_view(server, scope):
     async with Client(server) as client:
         first = await _call(client, "get_available_insertable_detectors")
         second = await _call(client, "get_available_insertable_detectors")
-    assert first["detectors"] == [{"detector": "CBS", "state": "Retracted", "allowed": True}]
+    assert first["detectors"] == [
+        {"detector": "CBS", "state": "Retracted", "allowed": True}
+    ]
     assert (first["cached"], second["cached"]) == (False, True)
     assert scope.calls == {"insertable": 1}
     assert scope.snapshot() == before
@@ -421,7 +431,9 @@ async def test_inactive_bulk_stage_is_reported(server, scope, monkeypatch, tool)
 
 def test_round_strips_conversion_noise():
     assert hardware._round(0.8999999999999999) == 0.9
-    assert hardware._limit(types.SimpleNamespace(min=1e-3 * 3, max=30.000000000000004)) == {
+    assert hardware._limit(
+        types.SimpleNamespace(min=1e-3 * 3, max=30.000000000000004)
+    ) == {
         "min": 0.003,
         "max": 30.0,
     }
@@ -480,7 +492,9 @@ async def test_clear_fault_is_audited(tmp_path, scope, caplog):
         await _call(client, "clear_fault")
         nothing = await _call(client, "clear_fault")
     audit = [
-        json.loads(r.getMessage()) for r in caplog.records if r.name == "pytribeam.mcp.audit"
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "pytribeam.mcp.audit"
     ]
     cleared = [r for r in audit if r["tool"] == "clear_fault" and r["event"] == "ended"]
     assert len(cleared) == 2 and all(r["ok"] for r in cleared)
@@ -514,7 +528,6 @@ def test_current_detector_uses_pytribeams_restoring_context(monkeypatch):
 
     assert hardware._current_detector(None, "ion") == "TLD"
     assert entered == ["device-ion"]
-
 
 
 def test_stage_position_is_labelled_raw_mm_deg(monkeypatch):
@@ -551,12 +564,16 @@ def known_detectors(monkeypatch):
     import pytribeam
 
     tbt = types.ModuleType("pytribeam.types")
-    tbt.DetectorType = Enum("DetectorType", {d: d for d in ("ETD", "TLD", "CBS", "ICE")})
+    tbt.DetectorType = Enum(
+        "DetectorType", {d: d for d in ("ETD", "TLD", "CBS", "ICE")}
+    )
     monkeypatch.setitem(sys.modules, "pytribeam.types", tbt)
     monkeypatch.setattr(pytribeam, "types", tbt, raising=False)
 
 
-async def test_probes_list_every_detector_and_mark_allowed(tmp_path, scope, known_detectors):
+async def test_probes_list_every_detector_and_mark_allowed(
+    tmp_path, scope, known_detectors
+):
     from pytribeam.mcp.capabilities import diagnostics
 
     config = ServerConfig(max_tier=5, project_dir=tmp_path, allowed_detectors=("ETD",))
@@ -572,5 +589,7 @@ async def test_probes_list_every_detector_and_mark_allowed(tmp_path, scope, know
     assert detector_types["allowed"] == {"ETD": True, "TLD": False, "CBS": False}
     assert cached["cached"] is True and cached["allowed"] == detector_types["allowed"]
     assert modes["detector_allowed"] is False and modes["modes"]  # listed, not allowed
-    assert insertable["detectors"] == [{"detector": "CBS", "state": "Retracted", "allowed": False}]
+    assert insertable["detectors"] == [
+        {"detector": "CBS", "state": "Retracted", "allowed": False}
+    ]
     assert info["allowed_detectors"] == ["ETD"]

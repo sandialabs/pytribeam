@@ -54,7 +54,9 @@ def test_failed_import_is_reported_and_stops_there(tmp_path):
     config = _config(tmp_path)
     result = self_check.run(config, MicroscopeConnection(config))
     assert result["ok"] is False
-    assert result["checks"][0]["detail"].startswith("ModuleNotFoundError: No module named")
+    assert result["checks"][0]["detail"].startswith(
+        "ModuleNotFoundError: No module named"
+    )
     assert called == []  # no point connecting without pytribeam
 
 
@@ -68,7 +70,9 @@ def test_unreachable_microscope_is_reported(tmp_path):
     result = self_check.run(config, MicroscopeConnection(config))
     assert result["ok"] is False
     assert result["checks"][1] == {
-        "check": "microscope", "ok": False, "detail": "ConnectionError: no route to host"
+        "check": "microscope",
+        "ok": False,
+        "detail": "ConnectionError: no route to host",
     }
 
 
@@ -79,7 +83,10 @@ def test_no_host_skips_the_connection(tmp_path):
     config = _config(tmp_path, host=None)
     result = self_check.run(config, MicroscopeConnection(config))
     assert result["ok"] is True and called == []
-    assert result["checks"][-1]["ok"] is None and "skipped" in result["checks"][-1]["detail"]
+    assert (
+        result["checks"][-1]["ok"] is None
+        and "skipped" in result["checks"][-1]["detail"]
+    )
 
 
 def test_report_before_running(tmp_path):
@@ -97,8 +104,13 @@ async def test_ping_and_server_info_report_it(tmp_path):
     self_check.run(config, server.pytribeam_connection)
     async with Client(server) as client:
         ping = json.loads((await client.call_tool("ping", {})).content[0].text)
-        info = json.loads((await client.call_tool("get_server_info", {})).content[0].text)
+        info = json.loads(
+            (await client.call_tool("get_server_info", {})).content[0].text
+        )
     assert ping["echo"] == "hello"  # ping still works
     for result in (ping, info):
         assert result["self_check"]["ok"] is False
-        assert "autoscript_sdb_microscope_client" in result["self_check"]["checks"][0]["detail"]
+        assert (
+            "autoscript_sdb_microscope_client"
+            in result["self_check"]["checks"][0]["detail"]
+        )

@@ -76,11 +76,14 @@ async def test_invalid_detector_mode_query_is_refused(server):
     # does not list rather than assuming one.
     candidates = ["ICE", "CDEM", "ETD", "TLD", "TLD2", "CBS", "MD", "ABS"]
     async with Client(server) as client:
-        available = (await _call(client, "get_available_detector_types"))["detector_types"]
+        available = (await _call(client, "get_available_detector_types"))[
+            "detector_types"
+        ]
         unusable = next((d for d in candidates if d not in available), None)
         if unusable is not None:
             result = await client.call_tool(
-                "get_available_detector_modes", {"beam": "electron", "detector": unusable}
+                "get_available_detector_modes",
+                {"beam": "electron", "detector": unusable},
             )
     if unusable is None:
         pytest.skip("every candidate detector works with the electron beam")
@@ -98,7 +101,14 @@ async def test_insertable_detectors(server):
 async def test_imaging_limits(server, beam):
     async with Client(server) as client:
         limits = await _call(client, "get_imaging_limits", {"beam": beam})
-    for key in ("voltage_kv", "current_na", "hfw_mm", "working_dist_mm", "rotation_deg", "dwell_us"):
+    for key in (
+        "voltage_kv",
+        "current_na",
+        "hfw_mm",
+        "working_dist_mm",
+        "rotation_deg",
+        "dwell_us",
+    ):
         assert limits[key]["min"] <= limits[key]["max"], key
     assert "1536x1024" in limits["preset_resolutions"]
     assert ("available_currents_na" in limits) == (beam == "ion")

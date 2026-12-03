@@ -129,7 +129,9 @@ async def test_unexpected_errors_never_contain_the_token(tmp_path):
     )
     async with Client(server) as client:
         result = await client.call_tool("fail", {})
-    assert token not in result.content[0].text and "[redacted]" in result.content[0].text
+    assert (
+        token not in result.content[0].text and "[redacted]" in result.content[0].text
+    )
 
 
 def test_env_file_precedence(tmp_path, monkeypatch):

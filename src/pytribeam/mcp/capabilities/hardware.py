@@ -181,7 +181,9 @@ def register(add, config, connection) -> None:
         if "detector_types" in out:
             out["allowed"] = {d: is_allowed(d) for d in out["detector_types"]}
         if "detectors" in out:
-            out["detectors"] = [{**d, "allowed": is_allowed(d["detector"])} for d in out["detectors"]]
+            out["detectors"] = [
+                {**d, "allowed": is_allowed(d["detector"])} for d in out["detectors"]
+            ]
         if "detector" in out:
             out["detector_allowed"] = is_allowed(out["detector"])
         return out
@@ -192,7 +194,7 @@ def register(add, config, connection) -> None:
             raise ToolError(
                 "Probing the ion beam selects the ion device and its detectors; "
                 f"anything on the ion beam needs tier {ION_TIER}. Ask the user "
-                "to raise the tier. get_imaging_limits(beam=\"ion\") works at "
+                'to raise the tier. get_imaging_limits(beam="ion") works at '
                 "this tier: it only reads."
             )
 

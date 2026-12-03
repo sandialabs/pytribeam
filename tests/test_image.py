@@ -751,8 +751,12 @@ class TestCollectImage:
             step_name=image_step_name,
         )
 
-        with pytest.warns(UserWarning, match="requested bit-depth of 16 will be ignored"):
-            img.collect_single_image(save_path=temp_image_path, img_settings=image_object)
+        with pytest.warns(
+            UserWarning, match="requested bit-depth of 16 will be ignored"
+        ):
+            img.collect_single_image(
+                save_path=temp_image_path, img_settings=image_object
+            )
 
         with pil_img.open(str(temp_image_path)) as saved:
             assert (saved.width, saved.height) == (400, 800)

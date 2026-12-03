@@ -148,15 +148,21 @@ async def test_missed_move_fails_closed(server, scope):
         blocked = await _refused(client, "move_to_position", {"x_mm": 3})
         cleared = await _call(client, "clear_fault")
         moved = await _call(client, "move_to_position", {"x_mm": 3})
-    assert "did not reach the target" in failed and "X axis error: 12.0 micron" in failed
+    assert (
+        "did not reach the target" in failed and "X axis error: 12.0 micron" in failed
+    )
     assert "do not retry" in failed and "clear_fault" in failed
-    assert "may not be in the state" in blocked and "stage move did not reach" in blocked
+    assert (
+        "may not be in the state" in blocked and "stage move did not reach" in blocked
+    )
     assert cleared["cleared"] is True
     assert moved["position_after"]["x_mm"] == 3.0
 
 
 async def test_inactive_bulk_stage_is_reported(server, scope):
-    scope["read_error"] = ApplicationServerException("Bulk stage is not an active stage.")
+    scope["read_error"] = ApplicationServerException(
+        "Bulk stage is not an active stage."
+    )
     async with Client(server) as client:
         message = await _refused(client, "move_to_position", {"x_mm": 3})
     assert "Bulk stage is not an active stage" in message
@@ -187,22 +193,35 @@ def test_move_wrapper_builds_a_raw_user_position(monkeypatch):
 
     seen = {}
     tbt = types.ModuleType("pytribeam.types")
-    tbt.StageCoordinateSystem, tbt.StagePositionUser = StageCoordinateSystem, StagePositionUser
+    tbt.StageCoordinateSystem, tbt.StagePositionUser = (
+        StageCoordinateSystem,
+        StagePositionUser,
+    )
     stage_mod = types.ModuleType("pytribeam.stage")
     stage_mod.move_to_position = lambda microscope, target: seen.update(target=target)
     devices = types.ModuleType("pytribeam.insertable_devices")
     devices.retract_all_devices = lambda microscope, **kw: seen.update(retract=kw)
-    for name, module in (("types", tbt), ("stage", stage_mod), ("insertable_devices", devices)):
+    for name, module in (
+        ("types", tbt),
+        ("stage", stage_mod),
+        ("insertable_devices", devices),
+    ):
         monkeypatch.setitem(sys.modules, f"pytribeam.{name}", module)
         monkeypatch.setattr(pytribeam, name, module, raising=False)
 
-    stage._move(None, {"x_mm": 5.0, "y_mm": 2.0, "z_mm": 4.0, "r_deg": 10.0, "t_deg": 0.0})
+    stage._move(
+        None, {"x_mm": 5.0, "y_mm": 2.0, "z_mm": 4.0, "r_deg": 10.0, "t_deg": 0.0}
+    )
     stage._retract_all(None)
-    assert seen["target"] == StagePositionUser(5.0, 2.0, 4.0, 10.0, 0.0, StageCoordinateSystem.RAW)
+    assert seen["target"] == StagePositionUser(
+        5.0, 2.0, 4.0, 10.0, 0.0, StageCoordinateSystem.RAW
+    )
     assert seen["retract"] == {"enable_EBSD": False, "enable_EDS": False}
 
 
-async def test_move_retracts_whatever_the_allowed_detectors(tmp_path, scope, monkeypatch):
+async def test_move_retracts_whatever_the_allowed_detectors(
+    tmp_path, scope, monkeypatch
+):
     """The allow-list limits what the agent may image with; retracting every
     insertable detector before a move is a safety step, and covers all of
     them (M10)."""

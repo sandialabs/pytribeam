@@ -73,7 +73,10 @@ async def test_tools_are_read_only(server):
     assert {"get_state", "compare_states", "list_states"} <= set(tools)
     # Reading a state changes nothing (no quad sweep), so these are read-only
     # even though get_state and compare_states are tier 1.
-    assert all(tools[n].annotations.read_only_hint for n in ("get_state", "compare_states", "list_states"))
+    assert all(
+        tools[n].annotations.read_only_hint
+        for n in ("get_state", "compare_states", "list_states")
+    )
 
 
 async def test_state_tools_need_tier_1(tmp_path):

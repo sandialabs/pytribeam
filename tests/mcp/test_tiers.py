@@ -109,4 +109,11 @@ async def test_server_info_reports_six_tiers(tmp_path):
         result = await client.call_tool("get_server_info", {})
     info = json.loads(result.content[0].text)
     assert [t["tier"] for t in info["tiers"]] == list(range(MAX_TIER + 1))
-    assert [t["enabled"] for t in info["tiers"]] == [True, True, True, False, False, False]
+    assert [t["enabled"] for t in info["tiers"]] == [
+        True,
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]

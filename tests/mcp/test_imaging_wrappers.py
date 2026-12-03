@@ -63,7 +63,9 @@ def pytribeam_stubs(monkeypatch):
 
     image = types.ModuleType("pytribeam.image")
     image.set_view = lambda *args: calls.setdefault("restored", []).append(args[1])
-    image.set_beam_device = lambda *args: calls.setdefault("restored", []).append(args[1])
+    image.set_beam_device = lambda *args: calls.setdefault("restored", []).append(
+        args[1]
+    )
     image.collect_single_image = lambda save_path, img_settings: calls.update(
         collected=(save_path, img_settings)
     )
@@ -93,7 +95,9 @@ def imaging(pytribeam_stubs):
 
 @pytest.mark.parametrize("bits", [8, 16])
 def test_validate_returns_a_color_depth(imaging, bits):
-    settings = imaging._validate(None, {"resolution": Resolution(640, 480), "bit_depth": bits})
+    settings = imaging._validate(
+        None, {"resolution": Resolution(640, 480), "bit_depth": bits}
+    )
     assert settings.bit_depth is ColorDepth(bits)
 
 
@@ -104,7 +108,9 @@ def test_validate_restores_quad_1_even_on_failure(imaging, pytribeam_stubs):
 
 
 @pytest.mark.parametrize("bits", [8, 16])
-def test_collect_hands_validated_settings_to_pytribeam(imaging, pytribeam_stubs, tmp_path, bits):
+def test_collect_hands_validated_settings_to_pytribeam(
+    imaging, pytribeam_stubs, tmp_path, bits
+):
     """_collect is image.collect_single_image, given the settings _validate
     returned, ColorDepth included, and the server-chosen path."""
     settings = imaging._validate(

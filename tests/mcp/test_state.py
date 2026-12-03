@@ -130,7 +130,10 @@ def test_condensed_stage_position_is_labelled():
     position = condense(_load("s0001"))["specimen"]["stage"]["current_position"]
     assert position["coordinate_system"] == "Specimen"
     assert position["units"] == "m, rad"
-    assert "move_to_position" in position["note"] and "get_stage_position" in position["note"]
+    assert (
+        "move_to_position" in position["note"]
+        and "get_stage_position" in position["note"]
+    )
 
 
 def test_labels_are_not_saved_into_the_state():

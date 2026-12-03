@@ -384,7 +384,8 @@ class ServerConfig:
         p.add_argument(
             "--allow-host-only-http",
             action="store_true",
-            default=_env("ALLOW_HOST_ONLY_HTTP", "").strip().lower() in ("1", "true", "yes"),
+            default=_env("ALLOW_HOST_ONLY_HTTP", "").strip().lower()
+            in ("1", "true", "yes"),
             help="Allow --http-host to be a non-loopback address. Only for a "
             "host-only virtual adapter (e.g. WSL vEthernet): the bearer token is "
             "sent in plain text.",
@@ -408,7 +409,9 @@ class ServerConfig:
                 max_tier=a.max_tier,
                 microscope_host=a.microscope_host,
                 microscope_port=a.microscope_port,
-                project_dir=Path(a.project_dir) if a.project_dir else default_project_dir(),
+                project_dir=Path(a.project_dir)
+                if a.project_dir
+                else default_project_dir(),
                 log_level=a.log_level.upper(),
                 max_frame_s=a.max_frame_s,
                 hard_max_frame_s=a.hard_max_frame_s,

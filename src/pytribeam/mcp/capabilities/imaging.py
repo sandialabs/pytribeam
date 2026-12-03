@@ -85,7 +85,6 @@ _INSERTED = "Inserted"
 _FULL_FRAME_CB = {"left": 0.0, "top": 0.0, "width": 1.0, "height": 1.0}
 
 
-
 # ---------------------------------------------------------------------------
 # pytribeam calls. Tests replace these.
 # ---------------------------------------------------------------------------
@@ -188,9 +187,7 @@ def _prepare(microscope, settings) -> None:
     image.set_view(microscope, settings.beam.default_view)
     image.prepare_imaging(settings)
     if isinstance(settings.scan.resolution, tbt.PresetResolution):
-        image.beam_scan_resolution(
-            settings.beam, microscope, settings.scan.resolution
-        )
+        image.beam_scan_resolution(settings.beam, microscope, settings.scan.resolution)
 
 
 def _collect(settings, path: Path) -> None:
@@ -224,7 +221,7 @@ def parse_resolution(resolution: str) -> Tuple[int, int]:
     except (AttributeError, ValueError):
         raise ToolError(
             f"Resolution {resolution!r} is not in the form WIDTHxHEIGHT, e.g. "
-            "\"1536x1024\". get_imaging_limits lists the preset resolutions."
+            '"1536x1024". get_imaging_limits lists the preset resolutions.'
         ) from None
     return res.width, res.height
 
@@ -272,6 +269,7 @@ def build_step(
     the ion beam). Settings the agent asked for (*explicit*) are always passed
     on, so pytribeam's own validation refuses a conflicting request.
     """
+
     def num(value):
         return None if value is None else float(value)
 
@@ -291,17 +289,23 @@ def build_step(
             "hfw_mm": num(s["hfw_mm"]),
             "working_dist_mm": num(s["working_dist_mm"]),
             # beam_angular_correction treats None as "off", so always fill.
-            "dynamic_focus": given("dynamic_focus", None) if on_ion else bool(s["dynamic_focus"]),
-            "tilt_correction": given("tilt_correction", None) if on_ion else bool(s["tilt_correction"]),
+            "dynamic_focus": given("dynamic_focus", None)
+            if on_ion
+            else bool(s["dynamic_focus"]),
+            "tilt_correction": given("tilt_correction", None)
+            if on_ion
+            else bool(s["tilt_correction"]),
         },
         "detector": {
             "type": s["detector"],
             "mode": s["detector_mode"],
-            "brightness": num(given("brightness", None) if auto_cb else s["brightness"]),
+            "brightness": num(
+                given("brightness", None) if auto_cb else s["brightness"]
+            ),
             "contrast": num(given("contrast", None) if auto_cb else s["contrast"]),
-            "auto_cb": dict(_FULL_FRAME_CB) if auto_cb else {
-                "left": None, "top": None, "width": None, "height": None
-            },
+            "auto_cb": dict(_FULL_FRAME_CB)
+            if auto_cb
+            else {"left": None, "top": None, "width": None, "height": None},
         },
         "scan": {
             "rotation_deg": num(s["rotation_deg"]),
@@ -408,7 +412,9 @@ def register(add, config, connection) -> None:
             if not (isinstance(exc, KeyError) or is_agent_error(exc)):
                 raise
             # KeyError's str() wraps its message in quotes; use the message itself.
-            message = (exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc))
+            message = (
+                exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
+            )
             message = str(message) or type(exc).__name__
             raise ToolError(f"Invalid imaging settings: {message}") from exc
 
@@ -498,19 +504,32 @@ def register(add, config, connection) -> None:
         """
         check_beam(beam)
         overrides = {
-            "voltage_kv": voltage_kv, "current_na": current_na, "hfw_mm": hfw_mm,
-            "working_dist_mm": working_dist_mm, "dynamic_focus": dynamic_focus,
-            "tilt_correction": tilt_correction, "detector": detector,
-            "detector_mode": detector_mode, "brightness": brightness,
-            "contrast": contrast, "rotation_deg": rotation_deg,
-            "dwell_us": dwell_us, "resolution": resolution,
+            "voltage_kv": voltage_kv,
+            "current_na": current_na,
+            "hfw_mm": hfw_mm,
+            "working_dist_mm": working_dist_mm,
+            "dynamic_focus": dynamic_focus,
+            "tilt_correction": tilt_correction,
+            "detector": detector,
+            "detector_mode": detector_mode,
+            "brightness": brightness,
+            "contrast": contrast,
+            "rotation_deg": rotation_deg,
+            "dwell_us": dwell_us,
+            "resolution": resolution,
         }
         before = snapshot(connection, states_dir, f"before prepare_imaging({beam})")
         with connection.use() as microscope, collect_warnings() as found:
             with agent_errors():
                 # auto_cb is the one scan prepare_imaging starts.
                 applied = plan(
-                    microscope, beam, overrides, auto_cb, 8, scans=auto_cb, confirm_long=confirm_long
+                    microscope,
+                    beam,
+                    overrides,
+                    auto_cb,
+                    8,
+                    scans=auto_cb,
+                    confirm_long=confirm_long,
                 )
                 _prepare(microscope, applied["settings"])
                 now = _current(microscope)
@@ -520,7 +539,9 @@ def register(add, config, connection) -> None:
             "settings": now,
             "auto_cb": auto_cb,
             "detector_inserted": applied["detector_inserted"],
-            "estimated_frame_s": round(frame_seconds(now["resolution"], now["dwell_us"]), 1),
+            "estimated_frame_s": round(
+                frame_seconds(now["resolution"], now["dwell_us"]), 1
+            ),
             "warnings": found,
             **acted(before, after),
         }
@@ -592,22 +613,37 @@ def register(add, config, connection) -> None:
         """
         check_beam(beam)
         overrides = {
-            "voltage_kv": voltage_kv, "current_na": current_na, "hfw_mm": hfw_mm,
-            "working_dist_mm": working_dist_mm, "dynamic_focus": dynamic_focus,
-            "tilt_correction": tilt_correction, "detector": detector,
-            "detector_mode": detector_mode, "brightness": brightness,
-            "contrast": contrast, "rotation_deg": rotation_deg,
-            "dwell_us": dwell_us, "resolution": resolution,
+            "voltage_kv": voltage_kv,
+            "current_na": current_na,
+            "hfw_mm": hfw_mm,
+            "working_dist_mm": working_dist_mm,
+            "dynamic_focus": dynamic_focus,
+            "tilt_correction": tilt_correction,
+            "detector": detector,
+            "detector_mode": detector_mode,
+            "brightness": brightness,
+            "contrast": contrast,
+            "rotation_deg": rotation_deg,
+            "dwell_us": dwell_us,
+            "resolution": resolution,
         }
 
-        before = snapshot(connection, states_dir, f"before collect_single_image({beam})")
+        before = snapshot(
+            connection, states_dir, f"before collect_single_image({beam})"
+        )
         path = state.next_path(images_dir, "i", ".tif")
         path.parent.mkdir(parents=True, exist_ok=True)
 
         with connection.use() as microscope, collect_warnings() as found:
             with agent_errors():
                 applied = plan(
-                    microscope, beam, overrides, auto_cb, bit_depth, scans=True, confirm_long=confirm_long
+                    microscope,
+                    beam,
+                    overrides,
+                    auto_cb,
+                    bit_depth,
+                    scans=True,
+                    confirm_long=confirm_long,
                 )
                 merged, estimate_s = applied["merged"], applied["estimate_s"]
                 # pytribeam applies the settings, then grabs; allow for both.
@@ -646,8 +682,15 @@ def register(add, config, connection) -> None:
             # The image is saved and valid as far as AutoScript is concerned;
             # report it rather than losing the record of it.
             log.exception("could not read back %s", path)
-            found.append(f"The image was saved but could not be read back for a preview: {exc}")
-            image_stats, info, picture, preview = {"bit_depth": bit_depth}, None, None, False
+            found.append(
+                f"The image was saved but could not be read back for a preview: {exc}"
+            )
+            image_stats, info, picture, preview = (
+                {"bit_depth": bit_depth},
+                None,
+                None,
+                False,
+            )
         saved_bits = image_stats["bit_depth"]
         # pytribeam already warns that a non-preset resolution is saved at 8
         # bits; only report a mismatch it did not explain.
@@ -698,7 +741,9 @@ def _write_sidecar(path: Path, result: Dict[str, Any], stage) -> None:
     import datetime
 
     record = {
-        "recorded_at": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
+        "recorded_at": datetime.datetime.now()
+        .astimezone()
+        .isoformat(timespec="milliseconds"),
         "op_id": audit.current_op_id(),
         **{k: v for k, v in result.items() if k not in ("changes", "path")},
         "stage_position": stage,
@@ -766,7 +811,9 @@ def _acquire(
     deadline = start + grab_limit_s(estimate_s)
     thread.start()
     while True:
-        thread.join(timeout=max(0.0, min(PROGRESS_INTERVAL_S, deadline - time.monotonic())))
+        thread.join(
+            timeout=max(0.0, min(PROGRESS_INTERVAL_S, deadline - time.monotonic()))
+        )
         if not thread.is_alive():
             break
         if time.monotonic() >= deadline:

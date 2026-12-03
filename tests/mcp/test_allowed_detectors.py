@@ -60,7 +60,9 @@ def test_unset_means_all(tmp_path, clean_env):
 
 def test_empty_value_means_all(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("PYTRIBEAM_MCP_ALLOWED_DETECTORS", "  ")
-    assert ServerConfig.from_args(["--project-dir", str(tmp_path)]).allowed_detectors == ()
+    assert (
+        ServerConfig.from_args(["--project-dir", str(tmp_path)]).allowed_detectors == ()
+    )
 
 
 def test_list_from_env_and_flag(tmp_path, clean_env, monkeypatch, detector_types):
@@ -74,7 +76,9 @@ def test_list_from_env_and_flag(tmp_path, clean_env, monkeypatch, detector_types
 
 def test_unknown_name_fails_at_startup(tmp_path, clean_env, detector_types, capsys):
     with pytest.raises(SystemExit):  # a clean CLI error, not a traceback
-        ServerConfig.from_args(["--project-dir", str(tmp_path), "--allowed-detector", "ETDD"])
+        ServerConfig.from_args(
+            ["--project-dir", str(tmp_path), "--allowed-detector", "ETDD"]
+        )
     err = capsys.readouterr().err
     assert "Unknown detector type(s) in the allowed detectors: ETDD" in err
     assert "CBS, ETD, ICE, TLD" in err  # the valid values

@@ -45,7 +45,10 @@ def _connect_and_read(connection) -> str:
 
 
 # Exposed for tests: steps can be replaced without touching run().
-STEPS: Dict[str, Callable] = {"import": _import_pytribeam, "microscope": _connect_and_read}
+STEPS: Dict[str, Callable] = {
+    "import": _import_pytribeam,
+    "microscope": _connect_and_read,
+}
 
 
 def run(config, connection) -> Dict[str, Any]:
@@ -59,20 +62,28 @@ def run(config, connection) -> Dict[str, Any]:
         try:
             checks.append({"check": name, "ok": True, "detail": step()})
         except Exception as exc:  # record everything; never fail startup
-            checks.append({"check": name, "ok": False, "detail": f"{type(exc).__name__}: {exc}"})
+            checks.append(
+                {"check": name, "ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+            )
             if name == "import":
                 break  # nothing else can work without pytribeam
 
     if not config.microscope_host:
         checks.append(
-            {"check": "microscope", "ok": None, "detail": "skipped: no microscope host is set"}
+            {
+                "check": "microscope",
+                "ok": None,
+                "detail": "skipped: no microscope host is set",
+            }
         )
 
     RESULT.clear()
     RESULT.update(
         {
             "ok": all(c["ok"] is not False for c in checks),
-            "ran_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+            "ran_at": datetime.datetime.now()
+            .astimezone()
+            .isoformat(timespec="seconds"),
             "checks": checks,
         }
     )
@@ -85,5 +96,9 @@ def run(config, connection) -> Dict[str, Any]:
 def report() -> Dict[str, Any]:
     """The last result, for tools to return; says so if the check never ran."""
     if not RESULT:
-        return {"ok": None, "checks": [], "note": "self-check has not run in this process"}
+        return {
+            "ok": None,
+            "checks": [],
+            "note": "self-check has not run in this process",
+        }
     return dict(RESULT)

@@ -169,7 +169,10 @@ def test_collect_warnings_collapses_whitespace():
         warnings.warn("""Warning. Invalid detector type
                 of "ETD" for this device.""")
         warnings.warn("second")
-    assert found == ['Warning. Invalid detector type of "ETD" for this device.', "second"]
+    assert found == [
+        'Warning. Invalid detector type of "ETD" for this device.',
+        "second",
+    ]
 
 
 def test_collect_warnings_survives_an_exception():
@@ -184,7 +187,9 @@ def test_frame_limits(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         ServerConfig(max_frame_s=100, hard_max_frame_s=50)
     monkeypatch.setenv("PYTRIBEAM_MCP_MAX_FRAME_S", "60")
-    cfg = ServerConfig.from_args(["--project-dir", str(tmp_path), "--hard-max-frame-s", "600"])
+    cfg = ServerConfig.from_args(
+        ["--project-dir", str(tmp_path), "--hard-max-frame-s", "600"]
+    )
     assert (cfg.max_frame_s, cfg.hard_max_frame_s) == (60.0, 600.0)
 
 
@@ -194,7 +199,9 @@ TOKEN = "x" * 40
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1"])
 def test_http_loopback_needs_no_opt_in(tmp_path, host):
-    cfg = ServerConfig(project_dir=tmp_path, transport="http", http_host=host, http_token=TOKEN)
+    cfg = ServerConfig(
+        project_dir=tmp_path, transport="http", http_host=host, http_token=TOKEN
+    )
     assert cfg.http_host == host
 
 
@@ -213,7 +220,12 @@ def test_http_wildcard_is_always_refused(tmp_path, host, opt_in):
 
 def test_http_non_loopback_needs_the_opt_in(tmp_path):
     with pytest.raises(ValueError, match="allow-host-only-http"):
-        ServerConfig(project_dir=tmp_path, transport="http", http_host="172.20.80.1", http_token=TOKEN)
+        ServerConfig(
+            project_dir=tmp_path,
+            transport="http",
+            http_host="172.20.80.1",
+            http_token=TOKEN,
+        )
     cfg = ServerConfig(
         project_dir=tmp_path,
         transport="http",
@@ -233,9 +245,18 @@ def test_http_opt_in_from_env_and_flag(tmp_path, monkeypatch):
     for key in [k for k in __import__("os").environ if k.startswith("PYTRIBEAM_MCP_")]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("PYTRIBEAM_MCP_HTTP_TOKEN", TOKEN)
-    base = ["--project-dir", str(tmp_path), "--transport", "http", "--http-host", "172.20.80.1"]
+    base = [
+        "--project-dir",
+        str(tmp_path),
+        "--transport",
+        "http",
+        "--http-host",
+        "172.20.80.1",
+    ]
     with pytest.raises(SystemExit):  # argparse error: refused without the opt-in
         ServerConfig.from_args(base)
-    assert ServerConfig.from_args([*base, "--allow-host-only-http"]).allow_host_only_http
+    assert ServerConfig.from_args(
+        [*base, "--allow-host-only-http"]
+    ).allow_host_only_http
     monkeypatch.setenv("PYTRIBEAM_MCP_ALLOW_HOST_ONLY_HTTP", "1")
     assert ServerConfig.from_args(base).allow_host_only_http

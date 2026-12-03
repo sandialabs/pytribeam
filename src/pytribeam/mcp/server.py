@@ -68,7 +68,14 @@ from pytribeam.mcp.connection import MicroscopeConnection
 # Hand-written and reviewed. A capability module that is not listed here is
 # never loaded, whatever the configuration says. Fail closed.
 CAPABILITY_MODULES = (
-    diagnostics, records, userguide, state, hardware, views, imaging, stage
+    diagnostics,
+    records,
+    userguide,
+    state,
+    hardware,
+    views,
+    imaging,
+    stage,
 )
 
 # Sent to the client once, at initialization. Keep it to what an agent needs
@@ -132,7 +139,6 @@ HEALTH_PATH = "/healthz"  # unauthenticated liveness check, returns no data
 
 log = logging.getLogger("pytribeam.mcp")
 audit = logging.getLogger("pytribeam.mcp.audit")
-
 
 
 # ---------------------------------------------------------------------------
@@ -226,9 +232,7 @@ def _audited(
         }
         # The SDK passes the request Context in by keyword; it is not an
         # argument the agent chose, and does not serialize.
-        record["args"] = {
-            k: v for k, v in kwargs.items() if not isinstance(v, Context)
-        }
+        record["args"] = {k: v for k, v in kwargs.items() if not isinstance(v, Context)}
         if tier > 0:
             # Written before the tool runs: if the process dies mid-action,
             # this is the record that it started.
@@ -280,9 +284,7 @@ def _audited(
 # ---------------------------------------------------------------------------
 # Server construction
 # ---------------------------------------------------------------------------
-def _adder(
-    server: MCPServer, tier: int, connection: MicroscopeConnection
-) -> Callable:
+def _adder(server: MCPServer, tier: int, connection: MicroscopeConnection) -> Callable:
     """The ``add`` function handed to one capability module's ``register``.
 
     Pass ``uses_microscope=False`` for a tool that never touches the hardware,
@@ -368,11 +370,15 @@ class BearerTokenASGI:
             client = scope.get("client") or ("?", 0)
             log.warning(
                 "rejected unauthenticated %s %s from %s",
-                scope.get("method"), scope.get("path"), client[0],
+                scope.get("method"),
+                scope.get("path"),
+                client[0],
             )
             # No WWW-Authenticate header on purpose: some MCP clients treat it
             # as a cue to start an OAuth flow, which this server does not offer.
-            await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+            await JSONResponse({"error": "unauthorized"}, status_code=401)(
+                scope, receive, send
+            )
             return
 
         await self._app(scope, receive, send)
@@ -405,7 +411,9 @@ def _build_http_app(server: MCPServer, config: ServerConfig):
         kwargs["transport_security"] = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,
-            allowed_origins=[f"http://{h}" for h in hosts],  # browsers only (e.g. Inspector)
+            allowed_origins=[
+                f"http://{h}" for h in hosts
+            ],  # browsers only (e.g. Inspector)
         )
         log.info("HTTP Host allowlist: %s", hosts)
     elif config.http_allowed_hosts:
@@ -443,7 +451,11 @@ def serve_http(server: MCPServer, config: ServerConfig) -> None:
     # A single process means one microscope connection and one safety state.
     # lifespan="on" makes startup fail loudly if the SDK session manager cannot start.
     uvicorn.run(
-        app, host=config.http_host, port=config.http_port, lifespan="on", log_level="info"
+        app,
+        host=config.http_host,
+        port=config.http_port,
+        lifespan="on",
+        log_level="info",
     )
 
 
@@ -462,13 +474,17 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         raise SystemExit(str(exc)) from exc
     setup_logging(config)
     log.info("starting pytribeam MCP server %s with %s", __version__, config.summary())
-    log.info("session %s; any fault from an earlier session is cleared by this restart",
-             audit_log.SESSION_ID)
+    log.info(
+        "session %s; any fault from an earlier session is cleared by this restart",
+        audit_log.SESSION_ID,
+    )
     for op in audit_log.interrupted(audit_log.read(config.log_dir / "audit.jsonl")):
         log.warning(
             "an earlier session stopped during %s (op %s, %s); the microscope may "
             "be part way through it",
-            op.get("tool"), op.get("op_id"), op.get("time"),
+            op.get("tool"),
+            op.get("op_id"),
+            op.get("time"),
         )
     server = build_server(config)
     # Before serving, so the first call can say what is wrong. Never fails
