@@ -91,10 +91,12 @@ async def test_invalid_detector_mode_query_is_refused(server):
 
 
 async def test_insertable_detectors(server):
+    """The simulator has no insertable detectors, so this only checks the call
+    works; the entries are checked on hardware (test_insertable_hardware.py)."""
     async with Client(server) as client:
         result = await _call(client, "get_available_insertable_detectors")
     for entry in result["detectors"]:
-        assert set(entry) == {"detector", "state"}
+        assert set(entry) == {"detector", "state", "allowed"}
 
 
 @pytest.mark.parametrize("beam", ["electron", "ion"])

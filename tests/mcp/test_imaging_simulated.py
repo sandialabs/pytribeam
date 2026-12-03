@@ -119,7 +119,7 @@ async def test_collect_two_images(server, config):
         print(f"simulator saved 16-bit grab as 8-bit; warnings: {b['warnings']}")
     assert a["acquisition_s"] > 0 and a["stats"]["max"] > a["stats"]["min"]
     preview = Image.open(io.BytesIO(base64.b64decode(first.content[1].data)))
-    assert max(preview.size) == 768
+    assert max(preview.size) == 512  # the default preview_px (M1)
     assert listing["total"] == 2 and listing["images"][0]["description"] == "a"
     assert (
         "A1" in record["preview"]["grid"]["cells"] and viewed.content[1].type == "image"
@@ -151,22 +151,6 @@ async def test_auto_cb_reports_chosen_values(server):
     assert 0 <= result["settings"]["brightness"] <= 1
     assert 0 <= result["settings"]["contrast"] <= 1
     assert result["auto_cb"] is True
-
-
-async def test_retractable_detector_refused_at_tier_2(server):
-    # pytest.skip must be called outside "async with Client": inside, the SDK's
-    # task group wraps it in an exception group and pytest reports a failure.
-    result = None
-    async with Client(server) as client:
-        _, insertable = await _call(client, "get_available_insertable_detectors")
-        if insertable["detectors"]:
-            detector = insertable["detectors"][0]["detector"]
-            result = await client.call_tool(
-                "prepare_imaging", {"beam": "electron", "detector": detector}
-            )
-    if result is None:
-        pytest.skip("simulator has no retractable detectors")
-    assert result.is_error and "needs tier 4" in result.content[0].text
 
 
 async def test_long_frame_is_refused_without_confirmation(server):
