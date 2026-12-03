@@ -151,15 +151,15 @@ class Spinner:
             if self._stop_event.is_set():
                 return
             if i < len(new_status) and i < len(self._current_status):
-                s = new_status[:i + 1] + self._current_status[i + 1:]
+                s = new_status[: i + 1] + self._current_status[i + 1 :]
             elif i < len(new_status):
-                s = new_status[:i + 1]
+                s = new_status[: i + 1]
             else:
                 s = new_status
 
             # capitalize the current character to make it more visually interesting
-            s = s[:i] + s[i].upper() + s[i + 1:]
-            
+            s = s[:i] + s[i].upper() + s[i + 1 :]
+
             sys.stdout.write(f"\r{self.message}... {s}")
             sys.stdout.flush()
             if self._stop_event.wait(delay):
