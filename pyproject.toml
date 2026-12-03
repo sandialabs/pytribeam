@@ -82,6 +82,9 @@ local_scheme = "no-local-version"
 # again with force-include, which puts duplicate entries in the wheel.
 packages = ["src/pytribeam"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"docs/userguide/src/reference_frame/README.md" = "pytribeam/mcp/docs/reference_frame.md"
+
 [tool.hatch.build.hooks.vcs]
 version-file = "src/pytribeam/_version.py"
 # By creating the _version.py file, pytrieam can access its own version number at
