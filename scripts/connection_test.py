@@ -1,4 +1,3 @@
-
 from pytribeam import types as tbt
 from pytribeam import utilities as ut
 from autoscript_sdb_microscope_client import structures
@@ -11,10 +10,7 @@ microscope = tbt.Microscope()
 
 print("Connecting")
 ut.connect_microscope(
-    microscope,
-    quiet_output=False,
-    connection_host=HOST,
-    connection_port=PORT
+    microscope, quiet_output=False, connection_host=HOST, connection_port=PORT
 )
 
 print("Connected")
