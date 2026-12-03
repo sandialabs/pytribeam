@@ -21,6 +21,8 @@
 - [GUI](gui/README.md)
     - [Configurator](gui/configurator/README.md)
 - [Contributing](contributing.md)
+- [Development Notes](dev/status.md)
+    - [Stage-Update Design](dev/stage_update_design.md)
 <!-- - [Command Line Interface](cli/README.md) -->
 
 -----------

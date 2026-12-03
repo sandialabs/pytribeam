@@ -388,13 +388,6 @@ class ExperimentController:
                 workflow_fib_ss.perform_fibss_step(
                     slice_number, step_index, experiment_settings
                 )
-            if (
-                experiment_settings.general_settings.sectioning_axis
-                == tbt.SectioningAxis.FIB_SS
-            ):
-                workflow_fib_ss.perform_fibss_step(
-                    slice_number, step_index, experiment_settings
-                )
             else:
                 workflow.perform_step(slice_number, step_index, experiment_settings)
             return True
