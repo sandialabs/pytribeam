@@ -118,7 +118,6 @@ async def test_collect_two_images(server, config):
         ]
         print(f"simulator saved 16-bit grab as 8-bit; warnings: {b['warnings']}")
     assert a["acquisition_s"] > 0 and a["stats"]["max"] > a["stats"]["min"]
-    assert a["stats"]["sharpness"] > 0
     preview = Image.open(io.BytesIO(base64.b64decode(first.content[1].data)))
     assert max(preview.size) == 768
     assert listing["total"] == 2 and listing["images"][0]["description"] == "a"
@@ -177,3 +176,22 @@ async def test_long_frame_is_refused_without_confirmation(server):
             {"beam": "electron", "resolution": "6144x4096", "dwell_us": 20},
         )
     assert result.is_error and "confirm_long" in result.content[0].text
+
+
+async def test_focus_series_on_the_simulator(server):
+    """Runs the whole series path on the real AutoScript simulator. The
+    simulator's images do not change with focus, so only the mechanics are
+    checked here: frames taken and recorded, the working distance put back."""
+    async with Client(server) as client:
+        _, start = await _call(client, "prepare_imaging", {"beam": "electron"})
+        wd = start["settings"]["working_dist_mm"]
+        _, result = await _call(
+            client,
+            "focus_series",
+            {"working_dist_mm": [wd - 0.05, wd, wd + 0.05], "dwell_us": 0.5},
+        )
+        _, after = await _call(client, "prepare_imaging", {"beam": "electron"})
+    assert len(result["frames"]) == 3
+    assert all(isinstance(f["focus"], float) for f in result["frames"])
+    assert result["focus_bin_px"] in (1, 2, 4, 8)
+    assert after["settings"]["working_dist_mm"] == pytest.approx(wd, abs=1e-6)

@@ -40,8 +40,11 @@ check of the original session in step 1 is not done), **M2** (readable
 unexpected errors with the token redacted; startup self-check reported by
 `ping` and `get_server_info`), **M5** (`record_finding`, `list_findings`,
 `notes.jsonl`), **M6** (unit labels on stage positions; scan rotation and
-working distance in image records), **M10** (allowed detectors). Waiting:
-M3, M4 (C1, C2, on hold), M7 (C5), M8 (C6), M9 (after the next session).
+working distance in image records), **M10** (allowed detectors), **M7**
+(`list_detectors`, using C5's descriptions), **M8** (per-image `sharpness`
+removed from `stats`; `focus_series`, using C6's metric with one binning per
+series; temporary, until the core autofocus on the `UCSB` branch lands).
+Waiting: M3, M4 (C1, C2, on hold), M9 (after the next session).
 
 ## Summary
 

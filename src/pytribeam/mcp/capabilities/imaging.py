@@ -46,6 +46,7 @@ from mcp.server.mcpserver import Context, Image
 from mcp.server.mcpserver.exceptions import ToolError
 
 from pytribeam.mcp import audit, state
+from pytribeam.mcp.capabilities import _images
 from pytribeam.mcp.capabilities._helpers import (
     acted,
     agent_errors,
@@ -73,6 +74,9 @@ PROGRESS_INTERVAL_S = 5.0
 # current changes wait about 5 s each, and auto contrast/brightness is a scan of
 # its own. Added to the frame estimate for progress and the time limit.
 SETTINGS_ALLOWANCE_S = 30.0
+
+# focus_series takes at most this many frames: enough for a coarse sweep.
+MAX_FOCUS_FRAMES = 15
 
 # A grab still running after estimate + max(60 s, 50 % of estimate) is
 # abandoned and the fault set: see grab_limit_s().
@@ -196,6 +200,27 @@ def _collect(settings, path: Path) -> None:
     from pytribeam import image
 
     image.collect_single_image(save_path=path, img_settings=settings)
+
+
+def _focus_bin(data) -> int:
+    """pytribeam's ``image.focus_bin``: binning for a series, from one frame."""
+    from pytribeam import image
+
+    return image.focus_bin(data)
+
+
+def _focus_metric(data, bin_px: int) -> float:
+    """pytribeam's ``image.focus_metric`` at a fixed binning."""
+    from pytribeam import image
+
+    return image.focus_metric(data, bin_px=bin_px)
+
+
+def _set_working_distance(microscope, beam: str, wd_mm: float) -> None:
+    """pytribeam's ``image.beam_working_distance``."""
+    from pytribeam import image
+
+    image.beam_working_distance(_beam(beam), microscope, wd_mm=wd_mm)
 
 
 def _stage_position(microscope) -> Optional[Dict[str, Any]]:
@@ -546,6 +571,129 @@ def register(add, config, connection) -> None:
             **acted(before, after),
         }
 
+    def take_image(
+        ctx: Optional[Context],
+        beam: str,
+        overrides: Dict[str, Any],
+        auto_cb: bool,
+        bit_depth: int,
+        description: str,
+        confirm_long: bool,
+        preview_px: Optional[int],
+        preview_format: str,
+        label: str,
+    ):
+        """Check, take, save, and record one image; the body of
+        ``collect_single_image``, shared with ``focus_series``.
+
+        Returns ``(result, picture)``; *picture* is None when *preview_px* is
+        None. Every image goes through the same checks (tier, scan time,
+        guardrails, validation), records (before/after states, sidecar),
+        and fault rules, whichever tool took it.
+        """
+        before = snapshot(connection, states_dir, f"before {label}({beam})")
+        path = state.next_path(images_dir, "i", ".tif")
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        with connection.use() as microscope, collect_warnings() as found:
+            with agent_errors():
+                applied = plan(
+                    microscope,
+                    beam,
+                    overrides,
+                    auto_cb,
+                    bit_depth,
+                    scans=True,
+                    confirm_long=confirm_long,
+                )
+                merged, estimate_s = applied["merged"], applied["estimate_s"]
+                # pytribeam applies the settings, then grabs; allow for both.
+                connection.expect(estimate_s + SETTINGS_ALLOWANCE_S)
+                start = time.monotonic()
+                try:
+                    _acquire(
+                        ctx,
+                        estimate_s + SETTINGS_ALLOWANCE_S,
+                        lambda: _collect(applied["settings"], path),
+                        abandon=lambda: abandon_grab(path),
+                    )
+                except AcquisitionTimeout as exc:
+                    path.unlink(missing_ok=True)
+                    connection.set_fault(f"an image acquisition did not finish: {exc}")
+                    raise ToolError(
+                        f"Stopped waiting: {exc}. The microscope may still be "
+                        "scanning, so its state is unknown. No image was saved. "
+                        "Ask the operator to check the microscope, then call "
+                        "clear_fault."
+                    ) from exc
+                except BaseException:
+                    path.unlink(missing_ok=True)  # never leave a partial image
+                    raise
+                acquisition_s = time.monotonic() - start
+                now = _current(microscope)
+                stage = _stage_position(microscope)
+        after = snapshot(connection, states_dir, f"after {label}({beam})")
+
+        width, height = parse_resolution(merged["resolution"])
+        preview = preview_px is not None
+        try:
+            image_stats, info, picture = image_content(
+                path, preview_px if preview else 16, fmt=preview_format
+            )
+        except Exception as exc:
+            # The image is saved and valid as far as AutoScript is concerned;
+            # report it rather than losing the record of it.
+            log.exception("could not read back %s", path)
+            found.append(
+                f"The image was saved but could not be read back for a preview: {exc}"
+            )
+            image_stats, info, picture, preview = (
+                {"bit_depth": bit_depth},
+                None,
+                None,
+                False,
+            )
+        saved_bits = image_stats["bit_depth"]
+        # pytribeam already warns that a non-preset resolution is saved at 8
+        # bits; only report a mismatch it did not explain.
+        explained = any("non-preset resolution" in w.lower() for w in found)
+        if saved_bits != bit_depth and not explained:
+            found.append(
+                f"Requested {bit_depth}-bit, but the saved image is {saved_bits}-bit."
+            )
+        result = {
+            "image_id": path.stem,
+            "path": str(path),
+            "beam": beam,
+            "detector": merged["detector"],
+            "detector_mode": merged["detector_mode"],
+            "resolution": merged["resolution"],
+            "bit_depth": saved_bits,
+            "requested_bit_depth": bit_depth,
+            "dwell_us": merged["dwell_us"],
+            "hfw_mm": merged["hfw_mm"],
+            "pixel_size_nm": round(merged["hfw_mm"] * 1e6 / width, 4),
+            # With the stage position (sidecar), these relate image directions
+            # and distances to the stage.
+            "rotation_deg": now["rotation_deg"],
+            "working_dist_mm": now["working_dist_mm"],
+            "brightness": now["brightness"],
+            "contrast": now["contrast"],
+            "auto_cb": auto_cb,
+            "dynamic_focus": now["dynamic_focus"],
+            "tilt_correction": now["tilt_correction"],
+            "detector_inserted": applied["detector_inserted"],
+            "estimated_frame_s": round(estimate_s, 1),
+            "acquisition_s": round(acquisition_s, 1),
+            "stats": image_stats,
+            "description": description,
+            **acted(before, after),
+        }
+        _write_sidecar(path, result, stage)
+        result["warnings"] = found
+        result["preview"] = info if preview else None
+        return result, (picture if preview else None)
+
     def collect_single_image(
         beam: Beam,
         ctx: Context,
@@ -607,9 +755,9 @@ def register(add, config, connection) -> None:
         Use the picture to see what is there, and ``stats`` to judge the settings:
         ``clipped_high_frac`` or ``clipped_low_frac`` above about 0.01 means
         lower or raise brightness/contrast; ``p1``-``p99`` spanning only a
-        small part of the range means raise contrast; for focus, compare
-        ``sharpness`` between images of the same area at the same settings
-        (higher is sharper; it means nothing on its own).
+        small part of the range means raise contrast. For focus, use
+        ``focus_series``, which scores a series of frames consistently;
+        there is no per-image focus score.
         """
         check_beam(beam)
         overrides = {
@@ -627,114 +775,139 @@ def register(add, config, connection) -> None:
             "dwell_us": dwell_us,
             "resolution": resolution,
         }
-
-        before = snapshot(
-            connection, states_dir, f"before collect_single_image({beam})"
+        result, picture = take_image(
+            ctx,
+            beam,
+            overrides,
+            auto_cb=auto_cb,
+            bit_depth=bit_depth,
+            description=description,
+            confirm_long=confirm_long,
+            preview_px=preview_px if preview else None,
+            preview_format=preview_format,
+            label="collect_single_image",
         )
-        path = state.next_path(images_dir, "i", ".tif")
-        path.parent.mkdir(parents=True, exist_ok=True)
+        return [result, picture] if picture is not None else [result]
 
-        with connection.use() as microscope, collect_warnings() as found:
-            with agent_errors():
-                applied = plan(
-                    microscope,
-                    beam,
-                    overrides,
-                    auto_cb,
-                    bit_depth,
-                    scans=True,
-                    confirm_long=confirm_long,
-                )
-                merged, estimate_s = applied["merged"], applied["estimate_s"]
-                # pytribeam applies the settings, then grabs; allow for both.
-                connection.expect(estimate_s + SETTINGS_ALLOWANCE_S)
-                start = time.monotonic()
-                try:
-                    _acquire(
-                        ctx,
-                        estimate_s + SETTINGS_ALLOWANCE_S,
-                        lambda: _collect(applied["settings"], path),
-                        abandon=lambda: abandon_grab(path),
-                    )
-                except AcquisitionTimeout as exc:
-                    path.unlink(missing_ok=True)
-                    connection.set_fault(f"an image acquisition did not finish: {exc}")
-                    raise ToolError(
-                        f"Stopped waiting: {exc}. The microscope may still be "
-                        "scanning, so its state is unknown. No image was saved. "
-                        "Ask the operator to check the microscope, then call "
-                        "clear_fault."
-                    ) from exc
-                except BaseException:
-                    path.unlink(missing_ok=True)  # never leave a partial image
-                    raise
-                acquisition_s = time.monotonic() - start
-                now = _current(microscope)
-                stage = _stage_position(microscope)
-        after = snapshot(connection, states_dir, f"after collect_single_image({beam})")
+    def focus_series(
+        ctx: Context,
+        working_dist_mm: List[float],
+        beam: Beam = "electron",
+        region: Optional[Dict[str, float]] = None,
+        resolution: str = "768x512",
+        dwell_us: float = 1.0,
+        keep_best: bool = False,
+        confirm_long: bool = False,
+    ) -> dict:
+        """Find the best focus by imaging at each working distance and scoring.
 
-        width, height = parse_resolution(merged["resolution"])
+        Takes one frame at each value in ``working_dist_mm`` (2 to 15 values,
+        in mm), all at ``resolution`` and ``dwell_us`` and otherwise the
+        current settings, and scores each with pytribeam's focus metric,
+        which is robust to shot noise. Returns the curve and the working
+        distance with the highest score. The score ranks frames within this
+        series only; it means nothing on its own.
+
+        ``region`` restricts scoring to part of the frame, as fractions 0-1
+        (``{"left", "top", "width", "height"}``), e.g. a feature with fine
+        detail: blank areas carry no focus information.
+
+        Each frame is a normal image: checked, saved as ``iNNNN.tif`` with a
+        record, and listed by ``list_images``, so any of them can be viewed
+        later. No pictures are returned, to save context; use ``view_image``
+        on the best one if you need to see it. The whole series is checked
+        against the time limits before the first frame. Afterwards the
+        working distance is put back where it started, unless ``keep_best``
+        is true, in which case it is left at the best value. If a frame
+        fails, the series stops and the starting working distance is put
+        back.
+
+        Scans the sample once per frame; with the ion beam each frame
+        removes material, so it needs tier 5. Temporary: pytribeam is getting
+        a true autofocus, which will replace this.
+        """
+        check_beam(beam)
+        values = [float(v) for v in working_dist_mm]
+        if not 2 <= len(values) <= MAX_FOCUS_FRAMES:
+            raise ToolError(
+                f"Give 2 to {MAX_FOCUS_FRAMES} working distances, got {len(values)}."
+            )
+        per_frame_s = frame_seconds(resolution, dwell_us) + SETTINGS_ALLOWANCE_S
+        check_frame_time(per_frame_s * len(values), config, confirm_long)
+        if region is not None:
+            try:
+                _images.check_region(region)  # refuse a bad region before any frame
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+
+        with connection.use() as microscope, agent_errors():
+            _select_beam(microscope, beam)
+            start_wd_mm = _current(microscope)["working_dist_mm"]
+
+        frames: List[Dict[str, Any]] = []
+        bin_px = None
         try:
-            image_stats, info, picture = image_content(
-                path, preview_px if preview else 16, fmt=preview_format
+            for i, wd in enumerate(values, 1):
+                result, _ = take_image(
+                    ctx,
+                    beam,
+                    {
+                        "working_dist_mm": wd,
+                        "resolution": resolution,
+                        "dwell_us": dwell_us,
+                    },
+                    auto_cb=False,
+                    bit_depth=8,
+                    description=f"focus_series {i}/{len(values)}: WD {wd} mm",
+                    confirm_long=True,  # the series as a whole was checked above
+                    preview_px=None,
+                    preview_format="jpeg",
+                    label="focus_series",
+                )
+                data, _bits = _images.load(Path(result["path"]))
+                shown, _ = _images.crop(data, region)
+                if bin_px is None:
+                    bin_px = _focus_bin(shown)  # one binning for the whole series
+                frames.append(
+                    {
+                        "working_dist_mm": wd,
+                        "focus": round(_focus_metric(shown, bin_px), 8),
+                        "image_id": result["image_id"],
+                    }
+                )
+        finally:
+            best = max(frames, key=lambda f: f["focus"]) if frames else None
+            complete = len(frames) == len(values)
+            restore_to = (
+                best["working_dist_mm"] if (keep_best and complete) else start_wd_mm
             )
-        except Exception as exc:
-            # The image is saved and valid as far as AutoScript is concerned;
-            # report it rather than losing the record of it.
-            log.exception("could not read back %s", path)
-            found.append(
-                f"The image was saved but could not be read back for a preview: {exc}"
-            )
-            image_stats, info, picture, preview = (
-                {"bit_depth": bit_depth},
-                None,
-                None,
-                False,
-            )
-        saved_bits = image_stats["bit_depth"]
-        # pytribeam already warns that a non-preset resolution is saved at 8
-        # bits; only report a mismatch it did not explain.
-        explained = any("non-preset resolution" in w.lower() for w in found)
-        if saved_bits != bit_depth and not explained:
-            found.append(
-                f"Requested {bit_depth}-bit, but the saved image is {saved_bits}-bit."
-            )
-        result = {
-            "image_id": path.stem,
-            "path": str(path),
+            with connection.use() as microscope, agent_errors():
+                _set_working_distance(microscope, beam, restore_to)
+
+        best = max(frames, key=lambda f: f["focus"])
+        edge = best is frames[0] or best is frames[-1]
+        return {
             "beam": beam,
-            "detector": merged["detector"],
-            "detector_mode": merged["detector_mode"],
-            "resolution": merged["resolution"],
-            "bit_depth": saved_bits,
-            "requested_bit_depth": bit_depth,
-            "dwell_us": merged["dwell_us"],
-            "hfw_mm": merged["hfw_mm"],
-            "pixel_size_nm": round(merged["hfw_mm"] * 1e6 / width, 4),
-            # With the stage position (sidecar), these relate image directions
-            # and distances to the stage.
-            "rotation_deg": now["rotation_deg"],
-            "working_dist_mm": now["working_dist_mm"],
-            "brightness": now["brightness"],
-            "contrast": now["contrast"],
-            "auto_cb": auto_cb,
-            "dynamic_focus": now["dynamic_focus"],
-            "tilt_correction": now["tilt_correction"],
-            "detector_inserted": applied["detector_inserted"],
-            "estimated_frame_s": round(estimate_s, 1),
-            "acquisition_s": round(acquisition_s, 1),
-            "stats": image_stats,
-            "description": description,
-            **acted(before, after),
+            "frames": frames,
+            "best_working_dist_mm": best["working_dist_mm"],
+            "best_image_id": best["image_id"],
+            "best_is_at_an_end": edge,
+            "note": (
+                "The best score is at an end of the range: the true focus may lie "
+                "beyond it. Extend the range on that side and repeat."
+                if edge
+                else "Scores rank these frames only; repeat with a finer step "
+                "around the best value if needed."
+            ),
+            "focus_bin_px": bin_px,
+            "working_dist_mm_now": restore_to,
+            "start_working_dist_mm": start_wd_mm,
         }
-        _write_sidecar(path, result, stage)
-        result["warnings"] = found
-        result["preview"] = info if preview else None
-        return [result, picture] if preview else [result]
 
     # Both scan the sample (auto_cb, or the image itself).
     add(prepare_imaging, destructive=True)
     add(collect_single_image, destructive=True)
+    add(focus_series, destructive=True)
 
 
 def _write_sidecar(path: Path, result: Dict[str, Any], stage) -> None:

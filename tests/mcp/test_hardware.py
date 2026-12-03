@@ -593,3 +593,89 @@ async def test_probes_list_every_detector_and_mark_allowed(
         {"detector": "CBS", "state": "Retracted", "allowed": False}
     ]
     assert info["allowed_detectors"] == ["ETD"]
+
+
+# --- list_detectors (M7) ------------------------------------------------------------
+@pytest.fixture
+def descriptions(monkeypatch):
+    """Stand-in for pytribeam's Constants.detector_descriptions."""
+    table = {"ETD": "Everhart-Thornley: topography.", "TLD": "In-lens: fine detail."}
+    monkeypatch.setattr(
+        hardware,
+        "_describe_detector",
+        lambda d: table.get(d, "No description: unknown."),
+    )
+    return table
+
+
+async def test_list_detectors_combines_the_probes(server, scope, descriptions):
+    async with Client(server) as client:
+        first = await _call(client, "list_detectors")
+        calls_after_first = dict(scope.calls)
+        second = await _call(client, "list_detectors")
+    by_type = {d["type"]: d for d in first["detectors"]}
+    assert list(by_type) == ["ETD", "TLD", "CBS"]
+    assert by_type["ETD"] == {
+        "type": "ETD",
+        "modes": MODES["ETD"],
+        "insertable": False,
+        "state": "Stationary",
+        "description": "Everhart-Thornley: topography.",
+        "allowed": True,
+    }
+    assert (
+        by_type["CBS"]["insertable"] is True and by_type["CBS"]["state"] == "Retracted"
+    )
+    assert by_type["CBS"]["description"].startswith("No description")
+    # The second call is served from the shared cache: nothing is probed again.
+    assert dict(scope.calls) == calls_after_first
+    assert second["detectors"] == first["detectors"]
+
+
+async def test_list_detectors_marks_disallowed(
+    tmp_path, scope, descriptions, known_detectors
+):
+    config = ServerConfig(max_tier=5, project_dir=tmp_path, allowed_detectors=("ETD",))
+    async with Client(build_server(config, modules=(hardware,))) as client:
+        listing = await _call(client, "list_detectors")
+    assert {d["type"]: d["allowed"] for d in listing["detectors"]} == {
+        "ETD": True,
+        "TLD": False,
+        "CBS": False,
+    }
+
+
+async def test_list_detectors_on_the_ion_beam(server, scope, descriptions):
+    async with Client(server) as client:
+        listing = await _call(client, "list_detectors", {"beam": "ion"})
+    assert [d["type"] for d in listing["detectors"]] == ["ETD", "ICE"]
+    assert not any(d["insertable"] for d in listing["detectors"])  # electron only
+    assert "insertable" not in scope.calls
+
+
+async def test_list_detectors_ion_needs_tier_5(tmp_path, scope):
+    config = ServerConfig(max_tier=4, project_dir=tmp_path)
+    async with Client(build_server(config, modules=(hardware,))) as client:
+        message = await _refused(client, "list_detectors", {"beam": "ion"})
+    assert "needs tier 5" in message and scope.calls == {}
+
+
+def test_describe_detector_uses_pytribeam(monkeypatch):
+    import sys
+    import types
+    from enum import Enum
+
+    import pytribeam
+
+    DetectorType = Enum("DetectorType", {"ETD": "ETD"})
+    tbt = types.ModuleType("pytribeam.types")
+    tbt.DetectorType = DetectorType
+    constants = types.ModuleType("pytribeam.constants")
+    constants.Constants = types.SimpleNamespace(
+        detector_descriptions={DetectorType.ETD: "Everhart-Thornley."}
+    )
+    for name, module in (("types", tbt), ("constants", constants)):
+        monkeypatch.setitem(sys.modules, f"pytribeam.{name}", module)
+        monkeypatch.setattr(pytribeam, name, module, raising=False)
+    assert hardware._describe_detector("ETD") == "Everhart-Thornley."
+    assert hardware._describe_detector("FutureDetector").startswith("No description")

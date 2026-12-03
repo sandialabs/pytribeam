@@ -43,11 +43,12 @@ ADDED = {
         "get_available_detector_types",
         "get_available_detector_modes",
         "get_available_insertable_detectors",
+        "list_detectors",
         "get_stage_position",
         "get_stage_limits",
         "clear_fault",
     },
-    2: {"prepare_imaging", "collect_single_image"},
+    2: {"prepare_imaging", "collect_single_image", "focus_series"},
     3: {"move_to_position"},
     4: set(),  # lifts the retractable-detector guardrail
     5: set(),  # lifts the ion-beam guardrail

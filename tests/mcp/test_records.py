@@ -212,20 +212,10 @@ def test_stats_16bit_uses_the_16bit_range():
     assert s["clipped_high_frac"] == 0.0 and s["bit_depth"] == 16
 
 
-def test_sharpness_is_higher_for_a_sharper_image():
-    sharp = _checkerboard()
-    blurred = _blur(sharp)
-    assert (
-        _images.stats(sharp, 8)["sharpness"]
-        > 2 * _images.stats(blurred, 8)["sharpness"]
-    )
-
-
-def test_sharpness_does_not_depend_on_brightness():
-    board = _checkerboard(low=20, high=60)
-    brighter = (board.astype(np.float64) * 3).astype(np.uint8)
-    a, b = _images.stats(board, 8)["sharpness"], _images.stats(brighter, 8)["sharpness"]
-    assert a == pytest.approx(b, rel=0.05)
+def test_stats_have_no_focus_score():
+    """Removed in favour of focus_series (M8): a lone score is not comparable."""
+    s = _images.stats(_checkerboard(), 8)
+    assert "sharpness" not in s and "focus" not in s
 
 
 # --- preview ---------------------------------------------------------------

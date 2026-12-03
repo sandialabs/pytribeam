@@ -121,3 +121,14 @@ async def test_stage_position_is_within_limits(server):
     assert position["coordinate_system"].lower() == "raw"
     for axis in ("x_mm", "y_mm", "z_mm", "t_deg"):
         assert limits[axis]["min"] <= position[axis] <= limits[axis]["max"], axis
+
+
+async def test_list_detectors_on_the_simulator(server):
+    async with Client(server) as client:
+        listing = await _call(client, "list_detectors")
+    by_type = {d["type"]: d for d in listing["detectors"]}
+    assert "ETD" in by_type and by_type["ETD"]["modes"]
+    # Every detector the simulator reports has a pytribeam description.
+    assert not [
+        t for t, d in by_type.items() if d["description"].startswith("No description")
+    ]

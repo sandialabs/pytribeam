@@ -92,6 +92,22 @@ def _stub_factory(monkeypatch):
     monkeypatch.setattr(pytribeam, "factory", factory, raising=False)
 
 
+def _defocused(width, height, defocus_mm):
+    """A checkerboard blurred in proportion to defocus, as 8-bit."""
+    y, x = np.indices((height, width))
+    board = 60.0 + 120.0 * ((x // 8 + y // 8) % 2)
+    passes = int(round(defocus_mm * 20))  # 0.05 mm per box-blur pass
+    for _ in range(passes):
+        board = (
+            board
+            + np.roll(board, 1, 0)
+            + np.roll(board, -1, 0)
+            + np.roll(board, 1, 1)
+            + np.roll(board, -1, 1)
+        ) / 5
+    return np.clip(board, 0, 255).astype(np.uint8)
+
+
 class SchemaError(Exception):
     """Same name and base as schema.SchemaError, which pytribeam's range
     checks raise; it is not a ValueError."""
@@ -113,6 +129,7 @@ class FakeScope:
         self.detector_states = {"CBS": "Retracted"}  # others are Stationary
         self.calls = []
         self.grab_s = 0.0
+        self.focus_wd_mm = None  # set to make frames sharpest at this WD
         self.grab_error = None
         self.validate_error = None
         self.bit_depth = 8
@@ -263,6 +280,15 @@ def scope(monkeypatch):
         )
         dtype = np.uint16 if fake.bit_depth == 16 else np.uint8
         data = (np.indices((height, width)).sum(axis=0) % 200 + 20).astype(dtype)
+        if fake.focus_wd_mm is not None:  # sharper the closer the WD is to focus
+            data = _defocused(
+                width,
+                height,
+                abs(
+                    fake.settings[fake.active_beam]["working_dist_mm"]
+                    - fake.focus_wd_mm
+                ),
+            )
         Image.fromarray(data).save(path)
         if settings["step"]["scan"]["resolution"] not in PRESETS:
             import warnings
@@ -278,6 +304,31 @@ def scope(monkeypatch):
     monkeypatch.setattr(imaging, "_validate", validate)
     monkeypatch.setattr(imaging, "_prepare", prepare)
     monkeypatch.setattr(imaging, "_collect", collect)
+
+    def focus_metric(data, bin_px):
+        """Stand-in for image.focus_metric: Laplacian variance at a binning."""
+        v = np.asarray(data, float)
+        h, w = (v.shape[0] // bin_px) * bin_px, (v.shape[1] // bin_px) * bin_px
+        v = (
+            v[:h, :w]
+            .reshape(h // bin_px, bin_px, w // bin_px, bin_px)
+            .mean(axis=(1, 3))
+        )
+        lap = (
+            -4 * v[1:-1, 1:-1] + v[:-2, 1:-1] + v[2:, 1:-1] + v[1:-1, :-2] + v[1:-1, 2:]
+        )
+        fake.calls.append(("score", bin_px))
+        return float(lap.var() / v.mean() ** 2)
+
+    def set_working_distance(microscope, beam, wd_mm):
+        fake.calls.append(("set_wd", wd_mm))
+        fake.settings[beam]["working_dist_mm"] = wd_mm
+
+    # Varies with the frame, as the real one does with its noise, so a tool
+    # that re-chose the binning per frame would be caught.
+    monkeypatch.setattr(imaging, "_focus_bin", lambda data: 2 if data.std() > 40 else 4)
+    monkeypatch.setattr(imaging, "_focus_metric", focus_metric)
+    monkeypatch.setattr(imaging, "_set_working_distance", set_working_distance)
     # parse_resolution uses pytribeam's factory.string_to_res; stand in for it
     # so the plain-Python checks run without pytribeam's dependencies.
     _stub_factory(monkeypatch)
@@ -829,8 +880,8 @@ async def test_collect_result_shape_and_files(server, scope, tmp_path):
         "p1",
         "p99",
         "clipped_high_frac",
-        "sharpness",
     }
+    assert "sharpness" not in result["stats"]  # focus is focus_series' job
     assert result["before_state_id"] == "s0001" and result["after_state_id"] == "s0002"
     assert "beams.electron.hfw_mm" in result["changes"]
     assert result["preview"]["width"] == 512 and result["warnings"] == []  # default
@@ -1165,3 +1216,144 @@ async def test_no_list_allows_every_detector(server, scope):
             },
         )
     assert result["settings"]["detector"] == "TLD"
+
+
+# --- focus_series (M8) -------------------------------------------------------------
+async def test_focus_series_finds_the_focus(tmp_path, scope):
+    scope.focus_wd_mm = 4.2
+    _, server = _server(tmp_path, max_tier=2)
+    wds = [3.9, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5]
+    async with Client(server) as client:
+        _, result = await _call(client, "focus_series", {"working_dist_mm": wds})
+        _, listing = await _call(client, "list_images")
+    assert result["best_working_dist_mm"] == 4.2
+    assert result["best_is_at_an_end"] is False
+    assert [f["working_dist_mm"] for f in result["frames"]] == wds
+    focus = [f["focus"] for f in result["frames"]]
+    assert focus.index(max(focus)) == 3
+    # every frame is a normal, recorded image
+    assert listing["total"] == len(wds)
+    assert result["best_image_id"] == result["frames"][3]["image_id"]
+    # one binning for the whole series
+    assert {c[1] for c in scope.calls if c[0] == "score"} == {result["focus_bin_px"]}
+
+
+async def test_focus_series_restores_or_keeps_the_wd(tmp_path, scope):
+    scope.focus_wd_mm = 4.2
+    scope.settings["electron"]["working_dist_mm"] = 4.0
+    _, server = _server(tmp_path, max_tier=2)
+    async with Client(server) as client:
+        _, restored = await _call(
+            client, "focus_series", {"working_dist_mm": [4.1, 4.2, 4.3]}
+        )
+        wd_after_restore = scope.settings["electron"]["working_dist_mm"]
+        _, kept = await _call(
+            client,
+            "focus_series",
+            {"working_dist_mm": [4.1, 4.2, 4.3], "keep_best": True},
+        )
+    assert wd_after_restore == 4.0 and restored["working_dist_mm_now"] == 4.0
+    assert (
+        scope.settings["electron"]["working_dist_mm"]
+        == 4.2
+        == kept["working_dist_mm_now"]
+    )
+
+
+async def test_focus_series_flags_a_best_at_the_end(tmp_path, scope):
+    scope.focus_wd_mm = 5.0  # beyond the range
+    _, server = _server(tmp_path, max_tier=2)
+    async with Client(server) as client:
+        _, result = await _call(
+            client, "focus_series", {"working_dist_mm": [4.0, 4.2, 4.4]}
+        )
+    assert result["best_working_dist_mm"] == 4.4 and result["best_is_at_an_end"] is True
+    assert "Extend the range" in result["note"]
+
+
+async def test_focus_series_is_time_checked_up_front(tmp_path, scope):
+    """The whole series, not each frame, is checked before anything changes."""
+    _, server = _server(tmp_path, max_tier=2, max_frame_s=100, hard_max_frame_s=200)
+    # 7 frames of ~31 s each (1 s frame + 30 s settings allowance) = ~217 s
+    async with Client(server) as client:
+        message = await _refused(
+            client,
+            "focus_series",
+            {"working_dist_mm": [4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6]},
+        )
+    assert "more than this server's limit of 200 s" in message
+    assert scope.calls == [] and not list(tmp_path.glob("images/*"))
+
+
+async def test_focus_series_restores_the_wd_when_a_frame_fails(tmp_path, scope):
+    scope.focus_wd_mm = 4.2
+    scope.settings["electron"]["working_dist_mm"] = 4.0
+    _, server = _server(tmp_path, max_tier=2)
+    original = imaging._collect
+    count = {"n": 0}
+
+    def fail_on_third(settings, path):
+        count["n"] += 1
+        if count["n"] == 3:
+            raise ValueError("beam blanked unexpectedly")
+        return original(settings, path)
+
+    imaging._collect = fail_on_third
+    try:
+        async with Client(server) as client:
+            message = await _refused(
+                client,
+                "focus_series",
+                {"working_dist_mm": [4.1, 4.2, 4.3, 4.4], "keep_best": True},
+            )
+    finally:
+        imaging._collect = original
+    assert "beam blanked unexpectedly" in message
+    # incomplete series: back to the start, even with keep_best
+    assert scope.settings["electron"]["working_dist_mm"] == 4.0
+    assert ("set_wd", 4.0) in scope.calls
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ({"working_dist_mm": [4.0]}, "Give 2 to 15"),
+        ({"working_dist_mm": [4.0 + i / 10 for i in range(16)]}, "Give 2 to 15"),
+        (
+            {
+                "working_dist_mm": [4.0, 4.1],
+                "region": {"left": 0.9, "top": 0, "width": 0.5, "height": 0.5},
+            },
+            "past the image",
+        ),
+        ({"working_dist_mm": [4.0, 4.1], "beam": "ion"}, "needs tier 5"),
+    ],
+)
+async def test_focus_series_bad_requests(tmp_path, scope, args, message):
+    _, server = _server(tmp_path, max_tier=2)
+    async with Client(server) as client:
+        text = await _refused(client, "focus_series", args)
+    assert message in text and scope.calls == []
+
+
+async def test_focus_series_region_is_scored(tmp_path, scope, monkeypatch):
+    scope.focus_wd_mm = 4.2
+    shapes = []
+    real = imaging._focus_metric
+
+    def record(data, bin_px):
+        shapes.append(data.shape)
+        return real(data, bin_px)
+
+    monkeypatch.setattr(imaging, "_focus_metric", record)
+    _, server = _server(tmp_path, max_tier=2)
+    async with Client(server) as client:
+        await _call(
+            client,
+            "focus_series",
+            {
+                "working_dist_mm": [4.1, 4.2],
+                "region": {"left": 0.5, "top": 0.5, "width": 0.5, "height": 0.5},
+            },
+        )
+    assert shapes == [(256, 384), (256, 384)]  # half of 768x512 each way

@@ -96,6 +96,17 @@ def _current_detector(microscope, beam: str) -> str:
         return current.value
 
 
+def _describe_detector(detector: str) -> str:
+    """pytribeam's description of a detector type (``Constants.detector_descriptions``)."""
+    from pytribeam import types as tbt
+    from pytribeam.constants import Constants
+
+    try:
+        return Constants.detector_descriptions[tbt.DetectorType(detector)]
+    except (ValueError, KeyError):
+        return "No description: pytribeam does not know this detector type."
+
+
 def _insertable_detectors(microscope) -> List[Tuple[str, str]]:
     from pytribeam import image
 
@@ -318,6 +329,60 @@ def register(add, config, connection) -> None:
 
         return with_allowed(probe(("insertable_detectors",), run))
 
+    def list_detectors(beam: Beam = "electron") -> dict:
+        """List the detectors this microscope has on a beam, and what each is for.
+
+        One entry per detector: ``type``, ``modes``, ``insertable`` and its
+        ``state`` (e.g. "Retracted"; insertable detectors are reported for
+        the electron beam only), ``description`` (what it detects and is
+        typically used for), and ``allowed`` (whether this session may image
+        with it). Use it to choose a detector for the job, not only ETD: the
+        in-lens detectors are usually best for fine surface detail at short
+        working distance, backscatter detectors for composition. Using an
+        insertable detector needs tier 4 and a place on the allowed list.
+
+        Combines ``get_available_detector_types``, ``get_available_detector_modes``
+        and ``get_available_insertable_detectors``, so it probes like they do
+        (the operator sees the screen change for a few seconds; everything is
+        restored) and shares their cache: after the first call, it touches
+        nothing until ``reconnect``. Probing the ion beam needs tier 5.
+        """
+        check_beam(beam)
+        types_result = get_available_detector_types(beam)
+        insertable = {}
+        warnings_seen = list(types_result.get("warnings", []))
+        if beam == "electron":
+            ins = get_available_insertable_detectors()
+            insertable = {d["detector"]: d["state"] for d in ins["detectors"]}
+            warnings_seen += ins.get("warnings", [])
+
+        entries = []
+        for detector in types_result["detector_types"]:
+            try:
+                modes_result = get_available_detector_modes(beam, detector)
+                modes = modes_result["modes"]
+                warnings_seen += modes_result.get("warnings", [])
+            except ToolError as exc:
+                modes = []
+                warnings_seen.append(f"modes of {detector} unavailable: {exc}")
+            entries.append(
+                {
+                    "type": detector,
+                    "modes": modes,
+                    "insertable": detector in insertable,
+                    "state": insertable.get(detector, "Stationary"),
+                    "description": _describe_detector(detector),
+                    "allowed": is_allowed(detector),
+                }
+            )
+        return {
+            "beam": beam,
+            "detectors": entries,
+            "warnings": warnings_seen,
+            "note": "Descriptions are general guidance; which signal an in-lens "
+            "detector collects can depend on this tool and its mode.",
+        }
+
     def get_imaging_limits(beam: Beam = "electron") -> dict:
         """Report the valid range of each imaging setting for a beam.
 
@@ -372,6 +437,7 @@ def register(add, config, connection) -> None:
     add(get_available_detector_types)
     add(get_available_detector_modes)
     add(get_available_insertable_detectors)
+    add(list_detectors)
     add(get_imaging_limits, read_only=True)
     add(get_stage_position)
     add(get_stage_limits)

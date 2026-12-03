@@ -69,6 +69,13 @@ def pytribeam_stubs(monkeypatch):
     image.collect_single_image = lambda save_path, img_settings: calls.update(
         collected=(save_path, img_settings)
     )
+    image.focus_bin = lambda data: calls.update(focus_bin=data) or 4
+    image.focus_metric = lambda data, bin_px: (
+        calls.update(focus_metric=(data, bin_px)) or 0.5
+    )
+    image.beam_working_distance = lambda beam, microscope, wd_mm: calls.update(
+        wd=(beam, wd_mm)
+    )
 
     factory = types.ModuleType("pytribeam.factory")
 
@@ -119,3 +126,15 @@ def test_collect_hands_validated_settings_to_pytribeam(
     imaging._collect(settings, tmp_path / "i0001.tif")
     assert pytribeam_stubs["collected"] == (tmp_path / "i0001.tif", settings)
     assert pytribeam_stubs["collected"][1].bit_depth is ColorDepth(bits)
+
+
+def test_focus_helpers_call_pytribeam(imaging, pytribeam_stubs, monkeypatch):
+    """focus_series scores with pytribeam's metric at one binning, and sets the
+    working distance with pytribeam's beam_working_distance."""
+    data = object()
+    assert imaging._focus_bin(data) == 4
+    assert imaging._focus_metric(data, 4) == 0.5
+    assert pytribeam_stubs["focus_metric"] == (data, 4)
+    monkeypatch.setattr(imaging, "_beam", lambda beam: f"beam-{beam}")
+    imaging._set_working_distance(None, "electron", 4.2)
+    assert pytribeam_stubs["wd"] == ("beam-electron", 4.2)

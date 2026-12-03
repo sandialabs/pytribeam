@@ -245,8 +245,8 @@ briefly and then undoes.
 | Tier | Meaning | Modules | Tools |
 |---|---|---|---|
 | 0 | **Diagnostics.** The server, its connection, the files it saved, and the userguide pages it ships. Never reads or changes the microscope beyond one connection check. | `diagnostics`, `records`, `userguide` | `ping`, `get_server_info`, `check_connection`, `reconnect`, `get_recent_activity`, `list_states`, `list_images`, `view_image`, `read_userguide`, `record_finding`, `list_findings` |
-| 1 | **Microscope reads and UI.** Reads the microscope, and may change the view, device, detector selection, or coordinate system, but never moves hardware or exposes the sample. | `state`, `hardware`, `views` | `get_state`, `compare_states`, `get_imaging_limits`, `set_view`, `get_available_detector_types`, `get_available_detector_modes`, `get_available_insertable_detectors`, `get_stage_position`, `get_stage_limits`, `clear_fault` |
-| 2 | **Electron exposure.** Scans the sample with the electron beam: imaging and auto functions. Fixed (non-retractable) detectors only. No hardware movement. | `imaging` | `prepare_imaging`, `collect_single_image` (electron beam) |
+| 1 | **Microscope reads and UI.** Reads the microscope, and may change the view, device, detector selection, or coordinate system, but never moves hardware or exposes the sample. | `state`, `hardware`, `views` | `get_state`, `compare_states`, `get_imaging_limits`, `set_view`, `get_available_detector_types`, `get_available_detector_modes`, `get_available_insertable_detectors`, `list_detectors`, `get_stage_position`, `get_stage_limits`, `clear_fault` |
+| 2 | **Electron exposure.** Scans the sample with the electron beam: imaging and auto functions. Fixed (non-retractable) detectors only. No hardware movement. | `imaging` | `prepare_imaging`, `collect_single_image`, `focus_series` (electron beam) |
 | 3 | **Stage movement.** Moves the stage, retracting insertable detectors first. Imaging still uses fixed detectors only. | `stage` | `move_to_position` |
 | 4 | **Insertable detectors.** The imaging tools may also use retractable detectors, which are inserted if needed. | `imaging` (no new tools) | `prepare_imaging`, `collect_single_image` |
 | 5 | **Ion beam and high-risk.** Anything that acts on the ion beam (imaging, auto functions, probing the ion device), milling, and other operations that remove material. | `imaging` (ion), TBD | `prepare_imaging`, `collect_single_image` (ion beam); milling TBD |
@@ -833,7 +833,11 @@ fully testable without AutoScript.
   - `sharpness`: variance of a 3×3 Laplacian, normalized by the image's mean
     squared intensity, so it compares across brightness. It is only
     meaningful relative to other images of the same area at the same settings;
-    say so in the docstring.
+    say so in the docstring. *Superseded (M8):* removed from `stats`. On noisy
+    SEM frames it tracked noise, not focus, and a per-image score cannot be
+    compared across images scored at different binnings. Focus is now judged
+    with `focus_series`, which scores a series with pytribeam's
+    `image.focus_metric` at one binning.
 - **Docstring guidance for the agent:** use the preview to see what is in the
   image, and the statistics to judge brightness, contrast, and focus. E.g.
   `clipped_high_frac > 0.01` means lower the contrast or brightness; when
@@ -1052,8 +1056,7 @@ and should be designed with tier 5.
 - **Multi-page files** are refused.
 - **Statistics:** for images over about 16 Mpx, compute `stats` on a regular
   subsample (every 2nd pixel), and say so in the result (`stats.subsampled`).
-  A subsampled `sharpness` is measured at half the resolution, so compare it
-  only with other subsampled images.
+  (There is no longer a `sharpness` in `stats`; see 3.7.)
 - **Done when** tests show an oversized synthetic TIFF refused before its
   pixels are read, which you can check by monkeypatching `tifffile.imread` to
   fail.

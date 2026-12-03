@@ -117,18 +117,18 @@ def load(path: Path) -> Tuple[np.ndarray, int]:
 
 
 def stats(data: np.ndarray, bits: int) -> Dict[str, float]:
-    """Intensity statistics and a sharpness score for a full-resolution image.
+    """Intensity statistics for a full-resolution image.
 
     Values are in the image's own units (0-255 or 0-65535). ``clipped_*_frac``
     are the fractions of pixels at the lowest and highest possible value.
-    ``sharpness`` is the variance of a 3x3 Laplacian divided by the mean
-    squared intensity, so it does not change with brightness; it only means
-    something compared with other images of the same area.
+
+    There is no focus score here: a single image's score cannot be compared
+    with another's unless both were scored the same way (pytribeam's
+    ``image.focus_metric`` needs one binning for a whole series). Focus is
+    judged with ``focus_series``, which scores a series consistently.
 
     Images over :data:`STATS_SUBSAMPLE_PIXELS` use every 2nd pixel each way,
-    to bound memory, and say so in ``subsampled``. Their ``sharpness`` is then
-    measured at half the resolution: compare it only with other subsampled
-    images.
+    to bound memory, and say so in ``subsampled``.
     """
     subsampled = data.size > STATS_SUBSAMPLE_PIXELS
     if subsampled:
@@ -136,15 +136,6 @@ def stats(data: np.ndarray, bits: int) -> Dict[str, float]:
     top = (1 << bits) - 1
     flat = data.ravel()
     p1, p50, p99 = np.percentile(flat, [1, 50, 99])
-    values = data.astype(np.float64)
-    lap = (
-        -4 * values[1:-1, 1:-1]
-        + values[:-2, 1:-1]
-        + values[2:, 1:-1]
-        + values[1:-1, :-2]
-        + values[1:-1, 2:]
-    )
-    mean_sq = float(np.mean(values**2))
     return {
         "bit_depth": bits,
         "min": int(flat.min()),
@@ -156,25 +147,16 @@ def stats(data: np.ndarray, bits: int) -> Dict[str, float]:
         "p99": float(p99),
         "clipped_low_frac": round(float(np.mean(flat == 0)), 6),
         "clipped_high_frac": round(float(np.mean(flat == top)), 6),
-        "sharpness": round(float(lap.var()) / mean_sq, 6)
-        if mean_sq and lap.size
-        else 0.0,
         "subsampled": subsampled,
     }
 
 
-def crop(
-    data: np.ndarray, region: Optional[Region]
-) -> Tuple[np.ndarray, Dict[str, int]]:
-    """Cut *region* out of *data*; returns the crop and its pixel bounds.
+def check_region(region: Region) -> Tuple[float, float, float, float]:
+    """Validate a region of fractions 0-1; returns ``(left, top, width, height)``.
 
-    Raises ``ValueError`` for a region outside 0-1 or smaller than
-    :data:`MIN_REGION_PX` on a side.
+    Raises ``ValueError`` for missing keys or a region outside the image.
+    Pixel size limits are checked by :func:`crop`, which knows the image.
     """
-    height, width = data.shape
-    if region is None:
-        return data, {"left": 0, "top": 0, "width": width, "height": height}
-
     keys = ("left", "top", "width", "height")
     missing = [k for k in keys if k not in region]
     if missing:
@@ -191,6 +173,22 @@ def crop(
         raise ValueError(
             "region extends past the image: left + width and top + height must be <= 1."
         )
+    return left, top, w, h
+
+
+def crop(
+    data: np.ndarray, region: Optional[Region]
+) -> Tuple[np.ndarray, Dict[str, int]]:
+    """Cut *region* out of *data*; returns the crop and its pixel bounds.
+
+    Raises ``ValueError`` for a region outside 0-1 or smaller than
+    :data:`MIN_REGION_PX` on a side.
+    """
+    height, width = data.shape
+    if region is None:
+        return data, {"left": 0, "top": 0, "width": width, "height": height}
+
+    left, top, w, h = check_region(region)
 
     x0, y0 = int(round(left * width)), int(round(top * height))
     x1 = min(width, int(round((left + w) * width)))
