@@ -29,104 +29,108 @@ class Spinner:
         self.delay = 2.0
         self.type_delay = 0.13
         self.backspace_delay = 0.04
+        self._current_status = "starting"
         self.words = [
-            "whirring",
-            "crunching",
-            "chugging",
-            "thinking",
-            "brewing",
-            "cooking",
-            "humming",
-            "buzzing",
-            "spinning",
-            "whizzing",
-            "grinding",
-            "chewing",
-            "juggling",
-            "tinkering",
-            "stirring",
-            "shuffling",
-            "wrangling",
-            "untangling",
-            "forging",
-            "hammering",
-            "mixing",
-            "mashing",
-            "kneading",
-            "baking",
-            "simmering",
-            "percolating",
-            "marinating",
-            "fermenting",
-            "concocting",
-            "scheming",
-            "plotting",
-            "conjuring",
-            "wizarding",
-            "sorcering",
-            "enchanting",
-            "summoning",
-            "transmuting",
-            "alchemizing",
-            "magicking",
-            "spellcasting",
-            "herding",
-            "corralling",
-            "shepherding",
-            "nudging",
-            "prodding",
-            "coaxing",
-            "wrestling",
-            "taming",
-            "herding",
-            "hustling",
-            "shoveling",
-            "mining",
-            "digging",
-            "sifting",
-            "rummaging",
-            "fiddling",
-            "twiddling",
-            "bouncing",
-            "hopping",
-            "scurrying",
-            "scooting",
-            "zipping",
-            "zooming",
-            "sprinting",
-            "trudging",
-            "marching",
-            "trawling",
-            "sniffing",
-            "peeking",
-            "peering",
-            "scanning",
-            "squinting",
-            "decoding",
-            "untwisting",
-            "unpacking",
-            "stacking",
-            "stitching",
-            "patching",
-            "gluing",
-            "bolting",
-            "welding",
-            "sparking",
-            "clanking",
-            "clattering",
-            "clattering",
-            "beeping",
-            "booping",
-            "thunking",
-            "blooping",
-            "blinking",
-            "twinkling",
-            "chattering",
-            "murmuring",
-            "muttering",
-            "finalizing",
+            "Basting",
+            "Beating",
+            "Blending",
+            "Browning",
+            "Building",
+            "Burying",
+            "Carving",
+            "Checking",
+            "Chopping",
+            "Closing",
+            "Cooling",
+            "Correcting",
+            "Covering",
+            "Crumpling",
+            "Cutting",
+            "Decorating",
+            "Discarding",
+            "Dividing",
+            "Draping",
+            "Dropping",
+            "Drying",
+            "Filming",
+            "Folding",
+            "Following",
+            "Forming",
+            "Forcing",
+            "Glazing",
+            "Inserting",
+            "Laying",
+            "Leaving",
+            "Lifting",
+            "Making",
+            "Melting",
+            "Mincing",
+            "Mixing",
+            "Moistening",
+            "Mounding",
+            "Opening",
+            "Packing",
+            "Painting",
+            "Piercing",
+            "Pouring",
+            "Preparing",
+            "Pressing",
+            "Pricking",
+            "Pulling",
+            "Pureeing",
+            "Pushing",
+            "Quartering",
+            "Raising",
+            "Reducing",
+            "Refreshing",
+            "Reheating",
+            "Replacing",
+            "Returning",
+            "Ringing",
+            "Roasting",
+            "Rolling",
+            "Salting",
+            "Sautéing",
+            "Scattering",
+            "Scooping",
+            "Scraping",
+            "Scrubbing",
+            "Seasoning",
+            "Separating",
+            "Setting",
+            "Settling",
+            "Shaving",
+            "Simmering",
+            "Skimming",
+            "Slicing",
+            "Sliding",
+            "Slipping",
+            "Slitting",
+            "Smearing",
+            "Soaking",
+            "Spooning",
+            "Spreading",
+            "Sprinkling",
+            "Stirring",
+            "Straining",
+            "Strewing",
+            "Stuffing",
+            "Surrounding",
+            "Tasting",
+            "Thinning",
+            "Tying",
+            "Tilting",
+            "Tipping",
+            "Topping",
+            "Tossing",
+            "Trimming",
+            "Turning",
+            "Twisting",
+            "Warming",
+            "Wilting",
+            "Winding",
+            "Wrapping",
         ]
-        self.characters = ".....:::!!?"
 
     def _spin_v1(self) -> None:
         for ch in itertools.cycle("|/-\\"):
@@ -140,29 +144,37 @@ class Spinner:
         sys.stdout.flush()
 
     def _random_status(self) -> str:
-        return (
-            "".join(random.choices(self.characters, k=5))
-            + random.choice(self.words)
-            + "".join(random.choices(self.characters, k=5))
-        )
+        return random.choice(self.words)
 
-    def _type_text(self, text: str, delay: float = 0.03) -> None:
-        for ch in text:
+    def _overwrite_message(self, new_status: str, delay: float = 0.03) -> None:
+        for i in range(len(new_status)):
             if self._stop_event.is_set():
                 return
-            sys.stdout.write(ch)
+            if i < len(new_status) and i < len(self._current_status):
+                s = new_status[: i + 1] + self._current_status[i + 1 :]
+            elif i < len(new_status):
+                s = new_status[: i + 1]
+            else:
+                s = new_status
+
+            # capitalize the current character to make it more visually interesting
+            s = s[:i] + s[i].upper() + s[i + 1 :]
+
+            sys.stdout.write(f"\r{self.message}... {s}")
             sys.stdout.flush()
             if self._stop_event.wait(delay):
                 return
 
-    def _backspace_text(self, count: int, delay: float = 0.02) -> None:
-        for _ in range(count):
-            if self._stop_event.is_set():
-                return
+        extra_chars = len(self._current_status) - len(new_status)
+        for i in range(extra_chars):
             sys.stdout.write("\b \b")
             sys.stdout.flush()
             if self._stop_event.wait(delay):
                 return
+
+        self._current_status = new_status
+        sys.stdout.write(f"\r{self.message}... {self._current_status}")
+        sys.stdout.flush()
 
     def _spin(self) -> None:
         prefix = f"\r{self.message}... "
@@ -171,15 +183,14 @@ class Spinner:
 
         while not self._stop_event.is_set():
             status = self._random_status()
-            self._type_text(status, delay=self.type_delay)
+            self._overwrite_message(status, delay=self.type_delay)
 
             if self._stop_event.is_set():
                 break
             if self._stop_event.wait(self.delay):
                 break
 
-            self._backspace_text(len(status), delay=self.backspace_delay)
-
+        self._overwrite_message(self._final_status, delay=self.backspace_delay)
         sys.stdout.write(f"\r{self.message}... {self._final_status}" + 20 * " " + "\n")
         sys.stdout.flush()
 

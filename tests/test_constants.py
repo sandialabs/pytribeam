@@ -7,6 +7,7 @@ import pytest
 
 # Local
 import pytribeam.constants as cs
+import pytribeam.types as tbt
 
 
 @pytest.mark.simulated
@@ -78,3 +79,14 @@ def test_conversions():
     degree = 90.0
     radian = math.pi / 2
     assert degree * aa.DEG_TO_RAD == radian
+
+
+@pytest.mark.simulated  # constants imports types, which needs AutoScript
+def test_every_detector_type_has_a_description():
+    """A new DetectorType member (as LMABS was) must get a description too."""
+    descriptions = cs.Constants.detector_descriptions
+    missing = [d.name for d in tbt.DetectorType if d not in descriptions]
+    assert not missing, f"no description for: {missing}"
+    assert set(descriptions) <= set(tbt.DetectorType)
+    for detector, text in descriptions.items():
+        assert isinstance(text, str) and 20 <= len(text) <= 160, detector
