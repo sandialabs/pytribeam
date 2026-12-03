@@ -1,17 +1,21 @@
 """Userguide pages served as MCP resources. In-process: no AutoScript, no LLM."""
 
 ## python standard libraries
-import tomllib
 from pathlib import Path
 
 # 3rd party libraries
 import pytest
-from mcp import Client
+
+# The MCP server needs Python >= 3.10 (the mcp SDK); tomllib is in the
+# standard library from 3.11. Skip, rather than fail, on older interpreters.
+pytest.importorskip("mcp")
+tomllib = pytest.importorskip("tomllib")
+from mcp import Client  # noqa: E402
 
 # local libraries
-from pytribeam.mcp import docs
-from pytribeam.mcp.config import ServerConfig
-from pytribeam.mcp.server import INSTRUCTIONS, build_server
+from pytribeam.mcp import docs  # noqa: E402
+from pytribeam.mcp.config import ServerConfig  # noqa: E402
+from pytribeam.mcp.server import INSTRUCTIONS, build_server  # noqa: E402
 
 pytestmark = [pytest.mark.detached]
 

@@ -7,11 +7,13 @@ import types
 
 # 3rd party libraries
 import pytest
-from mcp import Client
+
+pytest.importorskip("mcp")  # the mcp extra needs Python >= 3.10
+from mcp import Client  # noqa: E402
 
 # local libraries
-from pytribeam.mcp.config import ServerConfig
-from pytribeam.mcp.server import build_server
+from pytribeam.mcp.config import ServerConfig  # noqa: E402
+from pytribeam.mcp.server import build_server  # noqa: E402
 
 pytestmark = [pytest.mark.detached, pytest.mark.anyio]
 
