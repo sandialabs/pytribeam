@@ -27,6 +27,13 @@ from PIL import ImageDraw
 
 # Claude sees images up to this long edge without rescaling them itself.
 MAX_PREVIEW_PX = 1568
+
+# Preview encoding. Noisy SEM frames barely compress as PNG (a 768 px preview
+# is about 350 kB, ~460k base64 characters), and every preview stays in the
+# agent's context. JPEG at this quality is 2-4x smaller and moves the mean by
+# well under one grey level; PNG stays available for exact pixel values.
+PREVIEW_FORMATS = ("jpeg", "png")
+JPEG_QUALITY = 85
 MIN_REGION_PX = 16
 
 # Decoding limits, checked from the header before any pixel is read. The
@@ -207,8 +214,13 @@ def preview(
     grid: bool = False,
     origin: Tuple[int, int] = (0, 0),
     grid_cells: int = 8,
+    fmt: str = "jpeg",
 ) -> Tuple[bytes, Dict[str, Any]]:
-    """Encode *data* as a PNG whose long edge is at most *max_px*.
+    """Encode *data* as a JPEG (or PNG) whose long edge is at most *max_px*.
+
+    Both formats use the same fixed 8-bit mapping; JPEG changes only the
+    encoding, never the intensities' scale. ``info["bytes"]`` is the encoded
+    size, so a caller can see what each preview costs.
 
     *origin* is where *data* sits in the full image (for a crop), so grid cell
     bounds are reported in full-image pixels. With *grid*, the long edge gets
@@ -267,5 +279,12 @@ def preview(
         info["grid"] = {"columns": cols, "rows": rows, "cells": cells}
 
     buffer = io.BytesIO()
-    img.save(buffer, format="PNG", optimize=True)
+    if fmt == "png":
+        img.save(buffer, format="PNG", optimize=True)
+    elif fmt == "jpeg":
+        img.save(buffer, format="JPEG", quality=JPEG_QUALITY)
+    else:
+        raise ValueError(f"preview format must be one of {PREVIEW_FORMATS}, got {fmt!r}")
+    info["format"] = fmt
+    info["bytes"] = buffer.tell()
     return buffer.getvalue(), info

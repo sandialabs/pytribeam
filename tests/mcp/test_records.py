@@ -323,8 +323,13 @@ async def _call(client, tool, args=None):
 async def test_image_tools_are_read_only(server):
     async with Client(server) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert set(tools) == {"list_states", "list_images", "view_image"}
-    assert all(t.annotations.read_only_hint for t in tools.values())
+    assert set(tools) == {
+        "list_states", "list_images", "view_image", "record_finding", "list_findings"
+    }
+    assert all(
+        t.annotations.read_only_hint for n, t in tools.items() if n != "record_finding"
+    )
+    assert not tools["record_finding"].annotations.read_only_hint  # writes notes.jsonl
 
 
 @pytest.mark.anyio
@@ -347,8 +352,10 @@ async def test_view_image_returns_record_stats_and_picture(server):
         result = await _call(client, "view_image", {"image_id": "i0002", "max_px": 128})
     record = json.loads(result.content[0].text)
     picture = result.content[1]
-    assert picture.type == "image" and picture.mime_type == "image/png"
+    assert picture.type == "image" and picture.mime_type == "image/jpeg"  # default
     assert _decode(base64.b64decode(picture.data)).shape == (128, 128)
+    assert record["preview"]["format"] == "jpeg"
+    assert record["preview"]["bytes"] == len(base64.b64decode(picture.data))
     assert record["image_id"] == "i0002" and record["description"] == "image 2"
     assert record["stats"]["bit_depth"] == 8
     assert record["preview"]["full_size"] == {"width": 256, "height": 256}
@@ -383,3 +390,109 @@ async def test_bad_region_reaches_the_agent(server):
             {"image_id": "i0001", "region": {"left": 0.9, "top": 0, "width": 0.5, "height": 0.5}},
         )
     assert result.is_error and "past the image" in result.content[0].text
+
+
+
+@pytest.mark.anyio
+async def test_view_image_png_on_request(server):
+    async with Client(server) as client:
+        result = await _call(
+            client, "view_image", {"image_id": "i0001", "max_px": 64, "preview_format": "png"}
+        )
+    picture = result.content[1]
+    assert picture.mime_type == "image/png"
+    assert json.loads(result.content[0].text)["preview"]["format"] == "png"
+
+
+# --- preview encoding (M1) -----------------------------------------------------
+def _noisy(size=(341, 512), seed=0, sd=25):
+    rng = np.random.default_rng(seed)
+    y, x = np.indices(size)
+    signal = 90 + 60 * np.sin(x / 23.0) * np.cos(y / 31.0)
+    return np.clip(signal + rng.normal(0, sd, size), 0, 255).astype(np.uint8)
+
+
+def test_jpeg_preview_is_smaller_than_png_for_noisy_images():
+    data = _noisy()
+    jpeg, jinfo = _images.preview(data, 8, max_px=512, fmt="jpeg")
+    png, pinfo = _images.preview(data, 8, max_px=512, fmt="png")
+    assert (jinfo["bytes"], pinfo["bytes"]) == (len(jpeg), len(png))
+    assert jinfo["bytes"] * 1.5 < pinfo["bytes"]
+
+
+@pytest.mark.parametrize("fmt", ["jpeg", "png"])
+def test_no_stretch_in_either_format(fmt):
+    """A dim 16-bit image stays dim: JPEG changes the encoding, not the mapping."""
+    data = np.linspace(0, 4000, 64 * 64).reshape(64, 64).astype(np.uint16)
+    encoded, info = _images.preview(data, 16, max_px=64, fmt=fmt)
+    pixels = _decode(encoded)
+    assert pixels.max() <= (4000 >> 8) + 2  # JPEG may ring by a level or two
+    assert "no contrast stretch" in info["mapping"]
+
+
+def test_jpeg_preview_keeps_the_mean():
+    data = _noisy()
+    encoded, _ = _images.preview(data, 8, max_px=512, fmt="jpeg")
+    assert abs(_decode(encoded).astype(float).mean() - data.mean()) < 0.5
+
+
+def test_unknown_preview_format_is_refused():
+    with pytest.raises(ValueError, match="preview format"):
+        _images.preview(np.zeros((32, 32), np.uint8), 8, max_px=32, fmt="gif")
+
+
+# --- findings (M5) ---------------------------------------------------------------
+@pytest.mark.anyio
+async def test_findings_outlive_the_server(project):
+    """A finding recorded by one server is listed by the next, as after a
+    session that ran out of context."""
+    first = build_server(project, modules=(records,))
+    async with Client(first) as client:
+        recorded = await _call(
+            client,
+            "record_finding",
+            {"text": "Code 1 is 450447, upper left edge.", "image_ids": ["i0002"]},
+        )
+    second = build_server(project, modules=(records,))
+    async with Client(second) as client:
+        await _call(client, "record_finding", {"text": "Code 2 not in the right edge column."})
+        listing = json.loads((await _call(client, "list_findings")).content[0].text)
+
+    first_note = json.loads(recorded.content[0].text)
+    assert first_note["recorded"] is True and first_note["image_ids"] == ["i0002"]
+    assert listing["total"] == 2
+    assert [f["text"] for f in listing["findings"]] == [
+        "Code 1 is 450447, upper left edge.",
+        "Code 2 not in the right edge column.",
+    ]
+    assert all(f["session"] and f["time"] for f in listing["findings"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ({"text": "x", "image_ids": ["i0009"]}, "No image or state with id 'i0009'"),
+        ({"text": "x", "state_ids": ["s0001"]}, "No image or state with id 's0001'"),
+        ({"text": "x", "image_ids": ["../notes"]}, "No image or state with id"),
+        ({"text": "   "}, "needs some text"),
+        ({"text": "y" * 2001}, "at most 2000 characters"),
+    ],
+)
+async def test_bad_findings_are_refused(server, project, args, message):
+    async with Client(server) as client:
+        result = await client.call_tool("record_finding", args)
+    assert result.is_error and message in result.content[0].text
+    assert not (project.project_dir / "notes.jsonl").exists()  # nothing written
+
+
+@pytest.mark.anyio
+async def test_list_findings_limit_and_empty(server):
+    async with Client(server) as client:
+        empty = json.loads((await _call(client, "list_findings")).content[0].text)
+        for n in range(5):
+            await _call(client, "record_finding", {"text": f"finding {n}"})
+        last_two = json.loads((await _call(client, "list_findings", {"limit": 2})).content[0].text)
+    assert empty == {"total": 0, "findings": []}
+    assert last_two["total"] == 5
+    assert [f["text"] for f in last_two["findings"]] == ["finding 3", "finding 4"]

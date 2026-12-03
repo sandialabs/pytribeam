@@ -144,6 +144,7 @@ def _stage_position(microscope) -> Dict[str, Any]:
         "r_deg": _round(pos.r_deg),
         "t_deg": _round(pos.t_deg),
         "coordinate_system": str(pos.coordinate_system.value),
+        "units": "mm, deg",
     }
 
 
@@ -167,6 +168,23 @@ def _stage_errors(exc: Exception) -> None:
 def register(add, config, connection) -> None:
     """Register this module's tools."""
     cache = connection.cache
+    allowed = set(config.allowed_detectors) or None  # None: all allowed
+
+    def is_allowed(detector: str) -> bool:
+        return allowed is None or detector in allowed
+
+    def with_allowed(result: Dict[str, Any]) -> Dict[str, Any]:
+        """Mark each detector allowed or not. Listing is never restricted:
+        the agent sees every detector, and which it may use. Applied after the
+        cache, so the flags always reflect this server's list."""
+        out = dict(result)
+        if "detector_types" in out:
+            out["allowed"] = {d: is_allowed(d) for d in out["detector_types"]}
+        if "detectors" in out:
+            out["detectors"] = [{**d, "allowed": is_allowed(d["detector"])} for d in out["detectors"]]
+        if "detector" in out:
+            out["detector_allowed"] = is_allowed(out["detector"])
+        return out
 
     def check_beam(beam: str) -> None:
         """Refuse probing the ion device below its tier, before anything changes."""
@@ -223,7 +241,7 @@ def register(add, config, connection) -> None:
         def run(microscope):
             return {"beam": beam, "detector_types": _detector_types(microscope, beam)}
 
-        return probe(("detector_types", beam), run)
+        return with_allowed(probe(("detector_types", beam), run))
 
     def get_available_detector_modes(
         beam: Beam = "electron", detector: Optional[str] = None
@@ -246,7 +264,7 @@ def register(add, config, connection) -> None:
         check_beam(beam)
         key = ("detector_modes", beam, detector)
         if detector is not None and key in cache:
-            return {**cache[key], "cached": True, "warnings": []}
+            return with_allowed({**cache[key], "cached": True, "warnings": []})
 
         invalid = False
         with connection.use() as microscope, collect_warnings() as found:
@@ -270,7 +288,7 @@ def register(add, config, connection) -> None:
 
         result = {"beam": beam, "detector": detector, "modes": modes}
         cache[("detector_modes", beam, detector)] = result
-        return {**result, "cached": False, "warnings": found}
+        return with_allowed({**result, "cached": False, "warnings": found})
 
     def get_available_insertable_detectors() -> dict:
         """List the retractable detectors and the state of each.
@@ -296,7 +314,7 @@ def register(add, config, connection) -> None:
                 ]
             }
 
-        return probe(("insertable_detectors",), run)
+        return with_allowed(probe(("insertable_detectors",), run))
 
     def get_imaging_limits(beam: Beam = "electron") -> dict:
         """Report the valid range of each imaging setting for a beam.

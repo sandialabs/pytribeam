@@ -32,6 +32,8 @@ ADDED = {
         "list_images",
         "view_image",
         "read_userguide",
+        "record_finding",
+        "list_findings",
     },
     1: {
         "get_state",
@@ -53,6 +55,10 @@ ADDED = {
 
 # Tools that change nothing at all, though they are above tier 0.
 READ_ONLY_ABOVE_0 = {"get_state", "compare_states", "get_imaging_limits"}
+
+# Tier 0 tools that write a file in the project directory, so are not
+# read-only, though they touch nothing on the microscope.
+WRITES_FILES_AT_0 = {"record_finding"}
 
 
 @pytest.fixture
@@ -84,7 +90,10 @@ async def test_annotations_follow_the_tiers(tmp_path):
     for name, tool in tools.items():
         tier, hints = tier_of[name], tool.annotations
         if tier == 0:
-            assert hints.read_only_hint, f"{name}: tier 0 tools are read-only"
+            if name in WRITES_FILES_AT_0:
+                assert not hints.read_only_hint, f"{name} writes a file"
+            else:
+                assert hints.read_only_hint, f"{name}: tier 0 tools are read-only"
             assert not hints.destructive_hint, name
         elif tier >= 2:
             assert hints.destructive_hint, f"{name}: tier 2+ tools are destructive"

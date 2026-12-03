@@ -51,7 +51,7 @@ from starlette.responses import JSONResponse  # starlette ships with the mcp SDK
 from pytribeam import __version__
 from pytribeam.mcp import audit as audit_log
 from pytribeam.mcp import docs
-from pytribeam.mcp import project_lock
+from pytribeam.mcp import project_lock, self_check
 from pytribeam.mcp.capabilities import (
     diagnostics,
     hardware,
@@ -88,7 +88,8 @@ A tool call that was cancelled, timed out, or failed unexpectedly may still \
 have acted: an image may have been taken or the stage moved. Before going on \
 after one, and at the start of a session, call get_recent_activity (and \
 list_images if you were imaging) to see what actually happened; tell the user \
-about any call marked interrupted. Do not repeat an action until you know \
+about any call marked interrupted. At the start of a session, also call \
+list_findings to pick up what earlier sessions learned. Do not repeat an action until you know \
 whether it ran. After any failed call, read the state again rather than \
 assuming nothing changed.
 
@@ -120,8 +121,9 @@ well-focused image at a useful magnification before surveying more widely.
 - Do not set a feature aside on first impression. If a search stalls, \
 revisit what you dismissed and state the assumptions you made.
 - If the goal is ambiguous, ask the user early rather than after a long survey.
-- Report findings to the user as you go, citing image ids and state ids, so \
-the work can be picked up again if the session ends.
+- Report findings to the user as you go, citing image ids and state ids, and \
+save each with record_finding: the conversation can run out or be lost, and \
+recorded findings are what the next session starts from.
 """
 
 # --- HTTP transport constants ----------------------------------------------
@@ -167,6 +169,17 @@ def setup_logging(config: ServerConfig) -> None:
     root.propagate = False  # keep our records out of any handlers the SDK installs
 
 
+# Set by build_server: module-level so _audited can redact the HTTP bearer
+# token without it passing through every tool's closure.
+_SECRET: dict = {}
+
+
+def _redact(text: str) -> str:
+    """Remove the HTTP bearer token from *text*, should it ever appear."""
+    token = _SECRET.get("token")
+    return text.replace(token, "[redacted]") if token else text
+
+
 # Tools that run even while the connection has a fault: they are how the
 # operator clears it. Everything else above tier 0 is refused.
 FAULT_EXEMPT = ("clear_fault",)
@@ -185,8 +198,11 @@ def _audited(
     * Raise ``ToolError`` for anything the agent should read and act on: a
       refusal, an out-of-range value, an interlock. Its message is returned to
       the agent verbatim, so write it for the agent.
-    * Any other exception is a bug or a hardware fault. The SDK reports it to
-      the agent only as a generic failure; the traceback goes to server.log.
+    * Any other exception is a bug or a hardware fault. The agent gets its
+      type and message (``RuntimeError: ...``), which is usually what makes
+      the problem diagnosable, and a note that the traceback is in
+      server.log. The bearer token is never in an exception, and is redacted
+      if it somehow is.
 
     Tools that use the microscope are serialized with ``connection.hold``,
     one call at a time across every transport and client. The SDK runs sync
@@ -237,9 +253,14 @@ def _audited(
             record.update(ok=False, refused=True, error=str(exc))
             raise
         except Exception as exc:
-            record.update(ok=False, refused=False, error=f"{type(exc).__name__}: {exc}")
+            detail = _redact(f"{type(exc).__name__}: {exc}")
+            record.update(ok=False, refused=False, error=detail)
             log.exception("tool %s failed unexpectedly", fn.__name__)
-            raise
+            raise ToolError(
+                f"{fn.__name__} failed unexpectedly: {detail}. This is a server "
+                "or hardware fault, not a refusal; the full traceback is in the "
+                "server log. Check get_recent_activity before retrying."
+            ) from exc
         else:
             record["ok"] = True
             if fn.__name__ == "clear_fault" and isinstance(result, dict):
@@ -296,6 +317,7 @@ def build_server(config: ServerConfig, modules=CAPABILITY_MODULES) -> MCPServer:
     server = MCPServer(name="pytribeam", version=__version__, instructions=INSTRUCTIONS)
     docs.register(server)  # userguide pages, at every tier: files only
     connection = MicroscopeConnection(config)
+    _SECRET["token"] = config.http_token
     for module in modules:
         if module.TIER > config.max_tier:
             log.info(
@@ -306,6 +328,7 @@ def build_server(config: ServerConfig, modules=CAPABILITY_MODULES) -> MCPServer:
             )
             continue
         module.register(_adder(server, module.TIER, connection), config, connection)
+    server.pytribeam_connection = connection  # for main()'s self-check
     return server
 
 
@@ -448,6 +471,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             op.get("tool"), op.get("op_id"), op.get("time"),
         )
     server = build_server(config)
+    # Before serving, so the first call can say what is wrong. Never fails
+    # startup; ping and get_server_info report it.
+    self_check.run(config, server.pytribeam_connection)
     try:
         if config.transport == "http":
             serve_http(server, config)

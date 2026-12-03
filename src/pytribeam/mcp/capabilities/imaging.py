@@ -316,6 +316,8 @@ def register(add, config, connection) -> None:
     """Register this module's tools."""
     states_dir, images_dir = config.states_dir, config.images_dir
     may_insert = config.max_tier >= INSERT_TIER
+    # None: every detector is allowed (no list set).
+    allowed = set(config.allowed_detectors) or None
     may_use_ion = config.max_tier >= ION_TIER
 
     def abandon_grab(path: Path):
@@ -330,6 +332,21 @@ def register(add, config, connection) -> None:
             release()
 
         return on_late_finish
+
+    def check_allowed(detector: str, named: bool) -> None:
+        """Refuse a detector not on the operator's allow-list.
+
+        Applies to the detector the agent named and to one carried over from
+        the current settings, so not naming a detector is no way round it.
+        """
+        if allowed is None or detector in allowed:
+            return
+        how = "" if named else " (currently selected, and no detector was given)"
+        raise ToolError(
+            f"{detector}{how} is not in this session's allowed detectors "
+            f"({', '.join(sorted(allowed))}). Choose one of those, or ask the "
+            "operator to allow it."
+        )
 
     def check_beam(beam: str) -> None:
         """Refuse the ion beam below its tier, before anything changes."""
@@ -417,6 +434,9 @@ def register(add, config, connection) -> None:
                     "the tier."
                 )
             inserted = detector_state != _INSERTED
+        # After the tier check, so a retractable detector below its tier gets
+        # the tier message: it needs both the tier and a place on the list.
+        check_allowed(merged["detector"], named=overrides.get("detector") is not None)
 
         return {
             "merged": merged,
@@ -526,7 +546,8 @@ def register(add, config, connection) -> None:
         description: str = "",
         confirm_long: bool = False,
         preview: bool = True,
-        preview_px: int = 768,
+        preview_px: int = 512,
+        preview_format: Literal["jpeg", "png"] = "jpeg",
     ) -> List[Union[dict, Image]]:
         """Take one image and save it to the project, applying settings first.
 
@@ -551,9 +572,18 @@ def register(add, config, connection) -> None:
         tilt correction are left as they were set, and reported.
 
         Returns the image id, settings, ``pixel_size_nm``, timing, ``stats``,
-        and what changed; then, if ``preview``, the image itself (long edge
-        ``preview_px``, max 1568, never contrast-stretched). Use the picture
-        to see what is there, and ``stats`` to judge the settings:
+        and what changed; then, if ``preview``, a small picture of it (long
+        edge ``preview_px``, max 1568, JPEG unless ``preview_format="png"``,
+        never contrast-stretched). The full-resolution image is saved, not
+        returned.
+
+        Every picture stays in your context for the rest of the session, and
+        a long session can run out. Use ``stats`` to judge exposure, keep
+        ``preview_px`` small, and zoom with ``view_image(region=...)`` rather
+        than asking for a larger preview; pass ``preview=false`` when the
+        stats are enough. ``preview.bytes`` is the picture's size.
+
+        Use the picture to see what is there, and ``stats`` to judge the settings:
         ``clipped_high_frac`` or ``clipped_low_frac`` above about 0.01 means
         lower or raise brightness/contrast; ``p1``-``p99`` spanning only a
         small part of the range means raise contrast; for focus, compare
@@ -609,7 +639,9 @@ def register(add, config, connection) -> None:
 
         width, height = parse_resolution(merged["resolution"])
         try:
-            image_stats, info, picture = image_content(path, preview_px if preview else 16)
+            image_stats, info, picture = image_content(
+                path, preview_px if preview else 16, fmt=preview_format
+            )
         except Exception as exc:
             # The image is saved and valid as far as AutoScript is concerned;
             # report it rather than losing the record of it.
@@ -636,6 +668,10 @@ def register(add, config, connection) -> None:
             "dwell_us": merged["dwell_us"],
             "hfw_mm": merged["hfw_mm"],
             "pixel_size_nm": round(merged["hfw_mm"] * 1e6 / width, 4),
+            # With the stage position (sidecar), these relate image directions
+            # and distances to the stage.
+            "rotation_deg": now["rotation_deg"],
+            "working_dist_mm": now["working_dist_mm"],
             "brightness": now["brightness"],
             "contrast": now["contrast"],
             "auto_cb": auto_cb,

@@ -122,3 +122,24 @@ def test_condense_with_a_camera_active_keeps_no_beam():
 def test_condense_is_much_smaller():
     full = _load("s0001")
     assert len(yaml.safe_dump(condense(full))) < len(yaml.safe_dump(full)) / 5
+
+
+def test_condensed_stage_position_is_labelled():
+    """The agent once mixed Specimen meters (get_state) with RAW mm (moves);
+    the condensed state now says which it is (M6)."""
+    position = condense(_load("s0001"))["specimen"]["stage"]["current_position"]
+    assert position["coordinate_system"] == "Specimen"
+    assert position["units"] == "m, rad"
+    assert "move_to_position" in position["note"] and "get_stage_position" in position["note"]
+
+
+def test_labels_are_not_saved_into_the_state():
+    state = _load("s0001")
+    condense(state)
+    assert not any(k.endswith((".units", ".note")) for k in state["values"])
+
+
+def test_no_stage_reading_means_no_labels():
+    """s0009 has the compustage in, so the bulk stage position is a read error."""
+    stage = condense(_load("s0009")).get("specimen", {}).get("stage", {})
+    assert "current_position" not in stage

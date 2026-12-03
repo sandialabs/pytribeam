@@ -80,7 +80,12 @@ async def test_stdio_entry_point(tmp_path, env, monkeypatch):
     assert "get_recent_activity" in instructions and "interrupted" in instructions
     assert {"ping", "get_server_info", "collect_single_image"} <= tools
     assert "move_to_position" not in tools  # tier 3, above --max-tier
-    assert json.loads(result.content[0].text)["echo"] == "over stdio"
+    ping = json.loads(result.content[0].text)
+    assert ping["echo"] == "over stdio"
+    # The real entry point ran the self-check before serving. This machine may
+    # or may not have AutoScript; either way the result is reported, not fatal.
+    assert ping["self_check"]["ok"] in (True, False)
+    assert ping["self_check"]["checks"][0]["check"] == "import"
     # The real entry point sets up logging and the project lock.
     audit = (project / "logs" / "audit.jsonl").read_text().splitlines()
     assert any(json.loads(line)["tool"] == "ping" for line in audit)
@@ -147,6 +152,6 @@ async def test_http_transport_and_token_gate(http_server):
     assert tools == {
         "ping", "get_server_info", "check_connection", "reconnect",
         "get_recent_activity", "list_states", "list_images", "view_image",
-        "read_userguide",
+        "read_userguide", "record_finding", "list_findings",
     }  # tier 0 by default
     assert json.loads(result.content[0].text)["echo"] == "over http"

@@ -699,12 +699,13 @@ async def test_collect_result_shape_and_files(server, scope, tmp_path):
     assert set(result["stats"]) >= {"mean", "p1", "p99", "clipped_high_frac", "sharpness"}
     assert result["before_state_id"] == "s0001" and result["after_state_id"] == "s0002"
     assert "beams.electron.hfw_mm" in result["changes"]
-    assert result["preview"]["width"] == 768 and result["warnings"] == []
+    assert result["preview"]["width"] == 512 and result["warnings"] == []  # default
+    assert result["preview"]["format"] == "jpeg" and result["preview"]["bytes"] > 0
 
     picture = first.content[1]
-    assert picture.type == "image" and picture.mime_type == "image/png"
+    assert picture.type == "image" and picture.mime_type == "image/jpeg"
     shown = np.asarray(Image.open(io.BytesIO(base64.b64decode(picture.data))))
-    assert shown.shape == (512, 768)
+    assert shown.shape == (341, 512)
 
     sidecar = yaml.safe_load((images_dir / "i0001.yml").read_text())
     assert sidecar["description"] == "grain A"
@@ -713,6 +714,8 @@ async def test_collect_result_shape_and_files(server, scope, tmp_path):
     after = yaml.safe_load((tmp_path / "states" / "s0002.yml").read_text())
     assert sidecar["op_id"] and sidecar["op_id"] == before["op_id"] == after["op_id"]
     assert sidecar["stage_position"] == {"x_mm": 1.5, "y_mm": -2.0}
+    # Recorded so an image can be related to the stage later (M6).
+    assert sidecar["rotation_deg"] == 0.0 and sidecar["working_dist_mm"] == 4.0
     assert sidecar["before_state_id"] == "s0001"
     assert "changes" not in sidecar and "path" not in sidecar
 
@@ -888,3 +891,70 @@ async def test_auto_cb_hard_limit(tmp_path, scope):
             {"beam": "electron", "auto_cb": True, "resolution": "1536x1024", "dwell_us": 20, "confirm_long": True},
         )
     assert "more than this server's limit of 20 s" in message
+
+
+# --- operator allow-list of detectors (M10) ------------------------------------------
+@pytest.fixture
+def known_detectors(monkeypatch):
+    """allowed_detectors are checked against pytribeam.types.DetectorType;
+    stand one in with this fake microscope's detectors."""
+    import sys
+    import types
+    from enum import Enum
+
+    import pytribeam
+
+    tbt = types.ModuleType("pytribeam.types")
+    tbt.DetectorType = Enum("DetectorType", {d: d for d in ("ETD", "TLD", "CBS", "ICE")})
+    monkeypatch.setitem(sys.modules, "pytribeam.types", tbt)
+    monkeypatch.setattr(pytribeam, "types", tbt, raising=False)
+
+
+def _allowing(tmp_path, *detectors, max_tier=5):
+    return _server(tmp_path, max_tier=max_tier, allowed_detectors=detectors)[1]
+
+
+async def test_named_detector_not_allowed_is_refused(tmp_path, scope, known_detectors):
+    server = _allowing(tmp_path, "ETD")
+    async with Client(server) as client:
+        message = await _refused(client, "prepare_imaging", {"beam": "electron", "detector": "TLD"})
+        _, ok = await _call(client, "prepare_imaging", {"beam": "electron", "detector": "ETD"})
+    assert "TLD is not in this session's allowed detectors (ETD)" in message
+    assert "ask the operator" in message
+    assert ok["settings"]["detector"] == "ETD"
+
+
+async def test_carried_over_detector_not_allowed_is_refused(tmp_path, scope, known_detectors):
+    """Not naming a detector is no way round the list."""
+    scope.settings["electron"]["detector"] = "TLD"
+    scope.settings["electron"]["detector_mode"] = "SecondaryElectrons"
+    server = _allowing(tmp_path, "ETD")
+    async with Client(server) as client:
+        message = await _refused(client, "collect_single_image", {"beam": "electron"})
+    assert "TLD (currently selected, and no detector was given)" in message
+    assert not any(c[0] in ("prepare", "grab") for c in scope.calls)
+    assert not list(tmp_path.glob("images/*"))
+
+
+async def test_retractable_detector_needs_tier_and_list(tmp_path, scope, known_detectors):
+    cbs = {"beam": "electron", "detector": "CBS", "detector_mode": "All"}
+    async with Client(_allowing(tmp_path / "a", "ETD", max_tier=4)) as client:
+        not_listed = await _refused(client, "prepare_imaging", cbs)
+    async with Client(_allowing(tmp_path / "b", "CBS", max_tier=3)) as client:
+        below_tier = await _refused(client, "prepare_imaging", cbs)
+    async with Client(_allowing(tmp_path / "d", "ETD", max_tier=3)) as client:
+        fails_both = await _refused(client, "prepare_imaging", cbs)
+    async with Client(_allowing(tmp_path / "c", "CBS", max_tier=4)) as client:
+        _, both = await _call(client, "prepare_imaging", cbs)
+    assert "CBS is not in this session's allowed detectors" in not_listed
+    assert "needs tier 4" in below_tier
+    # Failing both, the tier message comes first: raising the tier is the
+    # bigger decision, and the list question only arises after it.
+    assert "needs tier 4" in fails_both and "allowed detectors" not in fails_both
+    assert both["detector_inserted"] is True
+
+
+async def test_no_list_allows_every_detector(server, scope):
+    async with Client(server) as client:
+        _, result = await _call(client, "prepare_imaging", {"beam": "electron", "detector": "TLD", "detector_mode": "SecondaryElectrons"})
+    assert result["settings"]["detector"] == "TLD"

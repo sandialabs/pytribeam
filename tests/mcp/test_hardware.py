@@ -277,7 +277,8 @@ async def test_detector_types_restores_on_failure(server, scope):
     before = scope.snapshot()
     async with Client(server) as client:
         message = await _refused(client, "get_available_detector_types", {"beam": "ion"})
-        assert "detector server crashed" not in message  # unexpected: not leaked
+        # An unexpected error reaches the agent by type and message (M2).
+        assert "failed unexpectedly: RuntimeError: detector server crashed" in message
         scope.fail = None
         retry = await _call(client, "get_available_detector_types", {"beam": "ion"})
     assert scope.snapshot() == before
@@ -315,6 +316,7 @@ async def test_detector_modes(server, scope):
         "modes": MODES["ETD"],
         "cached": False,
         "warnings": [],
+        "detector_allowed": True,  # no allow-list set: every detector
     }
     assert second["cached"] is True
     assert scope.calls == {"modes": 1}
@@ -357,7 +359,7 @@ async def test_insertable_detectors_from_the_ion_view(server, scope):
     async with Client(server) as client:
         first = await _call(client, "get_available_insertable_detectors")
         second = await _call(client, "get_available_insertable_detectors")
-    assert first["detectors"] == [{"detector": "CBS", "state": "Retracted"}]
+    assert first["detectors"] == [{"detector": "CBS", "state": "Retracted", "allowed": True}]
     assert (first["cached"], second["cached"]) == (False, True)
     assert scope.calls == {"insertable": 1}
     assert scope.snapshot() == before
@@ -512,3 +514,63 @@ def test_current_detector_uses_pytribeams_restoring_context(monkeypatch):
 
     assert hardware._current_detector(None, "ion") == "TLD"
     assert entered == ["device-ion"]
+
+
+
+def test_stage_position_is_labelled_raw_mm_deg(monkeypatch):
+    """Every RAW position the tools report says its units (M6)."""
+    import sys
+    import types
+    from enum import Enum
+
+    import pytribeam
+
+    class CS(Enum):
+        RAW = "Raw"
+
+    position = types.SimpleNamespace(
+        x_mm=1.0, y_mm=2.0, z_mm=3.0, r_deg=4.0, t_deg=5.0, coordinate_system=CS.RAW
+    )
+    factory = types.ModuleType("pytribeam.factory")
+    factory.active_stage_position_settings = lambda microscope: position
+    monkeypatch.setitem(sys.modules, "pytribeam.factory", factory)
+    monkeypatch.setattr(pytribeam, "factory", factory, raising=False)
+
+    reported = hardware._stage_position(None)
+    assert reported["coordinate_system"] == "Raw" and reported["units"] == "mm, deg"
+    assert reported["z_mm"] == 3.0
+
+
+# --- operator allow-list of detectors (M10) ------------------------------------------
+@pytest.fixture
+def known_detectors(monkeypatch):
+    import sys
+    import types
+    from enum import Enum
+
+    import pytribeam
+
+    tbt = types.ModuleType("pytribeam.types")
+    tbt.DetectorType = Enum("DetectorType", {d: d for d in ("ETD", "TLD", "CBS", "ICE")})
+    monkeypatch.setitem(sys.modules, "pytribeam.types", tbt)
+    monkeypatch.setattr(pytribeam, "types", tbt, raising=False)
+
+
+async def test_probes_list_every_detector_and_mark_allowed(tmp_path, scope, known_detectors):
+    from pytribeam.mcp.capabilities import diagnostics
+
+    config = ServerConfig(max_tier=5, project_dir=tmp_path, allowed_detectors=("ETD",))
+    server = build_server(config, modules=(diagnostics, hardware))
+    async with Client(server) as client:
+        detector_types = await _call(client, "get_available_detector_types")
+        cached = await _call(client, "get_available_detector_types")
+        modes = await _call(client, "get_available_detector_modes", {"detector": "TLD"})
+        insertable = await _call(client, "get_available_insertable_detectors")
+        info = await _call(client, "get_server_info")
+
+    assert detector_types["detector_types"] == ["ETD", "TLD", "CBS"]  # nothing hidden
+    assert detector_types["allowed"] == {"ETD": True, "TLD": False, "CBS": False}
+    assert cached["cached"] is True and cached["allowed"] == detector_types["allowed"]
+    assert modes["detector_allowed"] is False and modes["modes"]  # listed, not allowed
+    assert insertable["detectors"] == [{"detector": "CBS", "state": "Retracted", "allowed": False}]
+    assert info["allowed_detectors"] == ["ETD"]

@@ -200,3 +200,24 @@ def test_move_wrapper_builds_a_raw_user_position(monkeypatch):
     stage._retract_all(None)
     assert seen["target"] == StagePositionUser(5.0, 2.0, 4.0, 10.0, 0.0, StageCoordinateSystem.RAW)
     assert seen["retract"] == {"enable_EBSD": False, "enable_EDS": False}
+
+
+async def test_move_retracts_whatever_the_allowed_detectors(tmp_path, scope, monkeypatch):
+    """The allow-list limits what the agent may image with; retracting every
+    insertable detector before a move is a safety step, and covers all of
+    them (M10)."""
+    import sys
+    import types
+    from enum import Enum
+
+    import pytribeam
+
+    tbt = types.ModuleType("pytribeam.types")
+    tbt.DetectorType = Enum("DetectorType", {"ETD": "ETD", "CBS": "CBS"})
+    monkeypatch.setitem(sys.modules, "pytribeam.types", tbt)
+    monkeypatch.setattr(pytribeam, "types", tbt, raising=False)
+
+    config = ServerConfig(max_tier=3, project_dir=tmp_path, allowed_detectors=("ETD",))
+    async with Client(build_server(config, modules=(stage,))) as client:
+        await _call(client, "move_to_position", {"x_mm": 2})
+    assert scope["calls"][0] == "retract"  # all devices, not just allowed ones

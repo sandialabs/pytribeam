@@ -33,6 +33,14 @@ unknown value.
 Order: C1, then C2 (it relies on C1's restore helper), then C3 and C4 in any
 order. C5 to C7 are independent.
 
+**On hold (2026-12-02): C1 and C2 wait for `external_oem_support`.** That
+branch (not yet in `dev`) restructures `retract_all_devices` in
+`insertable_devices.py`: it splits out `retract_all_microscope_insertable_detectors`
+and adds external EBSD/EDS state handling. C2 rewrites the same code, and C1
+touches it. Start C1/C2 from `dev` once `external_oem_support` is merged,
+and re-check the line numbers below then; they are as of `5899e13` and will
+have moved. C3 to C6 do not touch that file and can go ahead independently.
+
 ---
 
 ## C1. Unknown detector values: handle them, safely

@@ -108,13 +108,28 @@ async def test_tool_error_message_reaches_the_agent(config):
     assert result.is_error and "stage is locked" in result.content[0].text
 
 
-async def test_unexpected_errors_are_not_leaked(config):
+async def test_unexpected_errors_reach_the_agent(config):
+    """A bare "Error executing tool" made the first hardware session
+    undiagnosable; the agent now gets the exception's type and message."""
+    server = build_server(config, modules=(_failing_module(RuntimeError("boom")),))
+    async with Client(server) as client:
+        result = await client.call_tool("fail", {})
+    text = result.content[0].text
+    assert result.is_error and "RuntimeError: boom" in text
+    assert "server log" in text and "get_recent_activity" in text
+
+
+async def test_unexpected_errors_never_contain_the_token(tmp_path):
+    token = "s3cret-" + "x" * 40
+    cfg = ServerConfig(
+        project_dir=tmp_path, transport="http", http_token=token, max_tier=0
+    )
     server = build_server(
-        config, modules=(_failing_module(RuntimeError("secret detail")),)
+        cfg, modules=(_failing_module(RuntimeError(f"header was Bearer {token}")),)
     )
     async with Client(server) as client:
         result = await client.call_tool("fail", {})
-    assert result.is_error and "secret detail" not in result.content[0].text
+    assert token not in result.content[0].text and "[redacted]" in result.content[0].text
 
 
 def test_env_file_precedence(tmp_path, monkeypatch):
