@@ -424,17 +424,21 @@ class TestProgressSpinner(Spinner):
 
     def _word(self) -> str:
         """The status word, typed over the previous one a letter per frame."""
-        if self._word_pos >= len(self._word_to):
-            if time.monotonic() - self._word_changed > self.delay:
-                self._word_from, self._word_to = self._word_to, self._random_status()
-                self._word_pos = 0
-            word = _color_text(self._word_to.ljust(self._word_width), "yellow")
-            return word
+        # Type far enough to also wipe out any tail left by a longer previous word.
+        span = max(len(self._word_to), len(self._word_from))
+        if self._word_pos >= span:
+            if time.monotonic() - self._word_changed <= self.delay:
+                return _color_text(self._word_to.ljust(self._word_width), "yellow")
+            # Start typing the next word on this frame, over the current one.
+            self._word_from, self._word_to = self._word_to, self._random_status()
+            self._word_pos = 0
+            span = max(len(self._word_to), len(self._word_from))
 
         i = self._word_pos
-        s = (self._word_to[: i + 1] + self._word_from[i + 1 :]).ljust(self._word_width)
+        target = self._word_to.ljust(span)
+        s = (target[: i + 1] + self._word_from[i + 1 :]).ljust(self._word_width)
         self._word_pos += 1
-        if self._word_pos >= len(self._word_to):
+        if self._word_pos >= span:
             self._word_changed = time.monotonic()
         return (
             _color_text(s[:i], "yellow")
