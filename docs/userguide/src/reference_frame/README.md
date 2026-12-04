@@ -96,3 +96,23 @@ Note that the magnitude of the stage movement is the same for both axes for both
 ![Patterning coordinate system](pattern_coord.png)
 
 *Patterning cooridnate system as seen in xTUI.*
+
+## Alignment sign conventions
+
+[Template-matching alignment](../config_file/steps/general/index.html#alignment) and [pattern advance](../config_file/steps/fib/index.html#advance) use three frames.
+Each convention below is stated where the code makes the number.
+
+| Quantity | Frame | Convention |
+|---|---|---|
+| Match position | image, pixels | The upper-left corner of the matched patch. Origin at the upper-left image corner, +x right, +y down (the [image coordinate system](#image-coordinate-system) in pixels). |
+| Measured shift | image, pixels | The match position in the current image minus the match position in the reference image. |
+| Measured shift in length | image plane, meters | The pixel shift times the pixel size, $\text{HFW} / \text{image width in pixels}$. This assumes square pixels and a full-frame scan. |
+| Beam-shift correction | beam shift | For a measured shift $(\Delta x, \Delta y)$, the new beam shift is $(x - \Delta x,\; y + \Delta y)$. |
+| Residual pattern shift | patterning, +y up | A residual $(\Delta x, \Delta y)$ moves the pattern center by $(+\Delta x,\; -\Delta y)$. |
+| Pattern advance | patterning | $\text{sign} \cdot (B_n + o\,t)$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
+
+The pattern advance and the residual pattern shift are linear only when the ion beam is perpendicular to the sample top surface.
+An EBSD scan box needs a different correction: EBSD images the face with the electron beam at another tilt, so a box shift must account for the pre-tilt. pytribeam does not yet shift EBSD scan boxes.
+
+The beam-shift sign converged on the microscope in the first FIB-only experiments.
+Hardware has not yet confirmed the residual pattern-shift sign.

@@ -1,0 +1,182 @@
+config_file_version: 1.3
+general:
+  slice_thickness_um: 0.05
+  max_slice_num: 200
+  pre_tilt_deg: 0.0
+  sectioning_axis: Z
+  stage_update_mode: never
+  stage_update_interval_um: null
+  stage_translational_tol_um: 0.5
+  stage_angular_tol_deg: 0.02
+  connection_host: localhost
+  connection_port: null
+  EBSD_OEM: null
+  EDS_OEM: null
+  exp_dir: C:/experiments/sample01
+  h5_log_name: log
+  step_count: 2
+steps:
+  fib_slice:
+    step_general:
+      step_type: fib
+      step_number: 1
+      frequency: 1
+      stage:
+        rotation_side: fib_mill
+        initial_position:
+          x_mm: 1.0
+          y_mm: 2.0
+          z_mm: 4.0
+          t_deg: 52.0
+          r_deg: 0.0
+      alignment:
+        enabled: true
+        reference_image_path: C:/experiments/sample01/templates/ion_reference.tif
+        reference_patch_path: C:/experiments/sample01/templates/ion_fiducial.tif
+        match_threshold: 0.85
+        max_pixel_shift: 2.0
+        max_iterations: 3
+        max_beam_shift_um: null
+        max_residual_for_pattern_shift_um: 0.5
+        use_beam_shift: true
+        use_pattern_shift: true
+        save_debug_images: true
+        debug_dir: null
+    image:
+      beam:
+        type: ion
+        voltage_kv: 30.0
+        voltage_tol_kv: 0.5
+        current_na: 0.1
+        current_tol_na: 0.01
+        hfw_mm: 0.03
+        working_dist_mm: 16.5
+        dynamic_focus: null
+        tilt_correction: null
+      detector:
+        type: ETD
+        mode: SecondaryElectrons
+        brightness: 0.2
+        contrast: 0.3
+        auto_cb:
+          left: null
+          width: null
+          top: null
+          height: null
+      scan:
+        rotation_deg: 0.0
+        dwell_time_us: 1.0
+        resolution: 1536x1024
+      bit_depth: 8
+    mill:
+      beam:
+        type: ion
+        voltage_kv: 30.0
+        voltage_tol_kv: 0.5
+        current_na: 0.79
+        current_tol_na: 0.05
+        hfw_mm: 0.03
+        working_dist_mm: 16.5
+        dynamic_focus: null
+        tilt_correction: null
+      pattern:
+        application_file: Si
+        advance:
+          axis: y
+          sign: 1
+          offset_slices: 0
+        type:
+          rectangle:
+            center:
+              x_um: null
+              y_um: null
+            width_um: null
+            height_um: null
+            depth_um: null
+            scan_direction: null
+            scan_type: null
+          regular_cross_section:
+            center:
+              x_um: null
+              y_um: null
+            width_um: null
+            height_um: null
+            depth_um: null
+            scan_direction: null
+            scan_type: null
+          cleaning_cross_section:
+            center:
+              x_um: 0.0
+              y_um: 2.0
+            width_um: 15.0
+            height_um: 1.0
+            depth_um: 5.0
+            scan_direction: BottomToTop
+            scan_type: Serpentine
+          selected_area:
+            dwell_us: null
+            repeats: null
+            recipe_file: null
+            mask_file: null
+  sem_image:
+    step_general:
+      step_type: image
+      step_number: 2
+      frequency: 1
+      stage:
+        rotation_side: fib_mill
+        initial_position:
+          x_mm: 1.0
+          y_mm: 2.0
+          z_mm: 4.0
+          t_deg: 52.0
+          r_deg: 0.0
+      alignment:
+        enabled: true
+        reference_image_path: C:/experiments/sample01/templates/sem_reference.tif
+        reference_patch_path: C:/experiments/sample01/templates/sem_fiducial.tif
+        match_threshold: 0.85
+        max_pixel_shift: 2.0
+        max_iterations: 3
+        max_beam_shift_um: null
+        max_residual_for_pattern_shift_um: null
+        use_beam_shift: true
+        use_pattern_shift: false
+        save_debug_images: true
+        debug_dir: null
+      autofocus:
+        enabled: true
+        method: sobel_bounded
+        wd_guess: previous_plus_advance
+        wd_change_per_advance: 1.0
+        search_range_mm: 0.02
+        resolution_width_px: 768
+        hfw_mm: 0.02
+        dwell_us: 3.0
+        tolerance_um: 1.0
+        max_iterations: 15
+    beam:
+      type: electron
+      voltage_kv: 2.0
+      voltage_tol_kv: 0.1
+      current_na: 0.1
+      current_tol_na: 0.01
+      hfw_mm: 0.02
+      working_dist_mm: 4.0
+      dynamic_focus: false
+      tilt_correction: false
+    detector:
+      type: ETD
+      mode: SecondaryElectrons
+      brightness: 0.2
+      contrast: 0.3
+      auto_cb:
+        left: null
+        width: null
+        top: null
+        height: null
+    scan:
+      rotation_deg: 0.0
+      dwell_time_us: 3.0
+      resolution: 1536x1024
+    bit_depth: 8

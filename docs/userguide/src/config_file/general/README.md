@@ -14,9 +14,22 @@
   - **Y-**: sectioning along the negative y-axis
   - **Z**: sectioning along the positive z-axis
 
-  **NOTE**: Only a **sectioning_axis** of **Z** is currently supported. Future updates will target this additional functionality.
+  **NOTE**: Only a **sectioning_axis** of **Z** is currently supported for stage moves. Future updates will target this additional functionality. With a **stage_update_mode** of **never**, the stage does not move, so **sectioning_axis** does not enter any stage calculation.
 
-- **stage_translation_tol_um** (*float*): The allowable tolerance for translation stages (X, Y, and Z axes), in micron units. During requested stage movements, requests to individual translation axes for movement will only be sent if the target position is further than this value from the current axis position. A default value of 0.5 micron is included in the `constants` module, but this default will be overwritten by the user-provided value in the configuration file. This value should be significantly smaller than the **slice_thickness_um** to minimize slice thickness variation throughout an experiment. 
+  Version `1.3` rejects the value **FIB_SS**. Use **stage_update_mode: never** instead.
+
+- **stage_update_mode** (*str*, version `1.3`): How often the stage position updates as material is removed, a string. Every slice removes **slice_thickness_um** of material. Before slice $n$ (counting from 1), the total advance is $A_n = (n-1)\,t$, where $t$ is **slice_thickness_um**. This setting splits that advance between a stage move and a beam-side correction. See the [stage-update design page](../../dev/stage_update_design.md) for the math. The available values are:
+
+  - **every_slice**: The stage moves by the full advance before every slice. The cut face returns to the same place under every beam. This is the +Z laser sectioning workflow, and the default for files at versions `1.0` to `1.2`.
+  - **never**: The stage stays at each step's **initial_position** for the whole experiment. The full advance goes to the beam side: FIB steps advance their pattern (see [pattern advance](../steps/fib/index.html#advance)), and steps with [alignment](../steps/general/index.html#alignment) re-center the field of view with beam shift. Use this for thin FIB slicing.
+  - **interval**: The stage moves every **stage_update_interval_um** of advance, and the beam side absorbs the remainder. **Not yet supported:** the configuration validates, but the experiment stops with an error before the first stage move.
+
+  > [!WARNING]
+  > With **never** or **interval**, EBSD, EDS, and laser steps do not yet track the receding cut face. Their scan boxes and patterns stay fixed while the face moves. Pre-flight validation prints a warning for each such step.
+
+- **stage_update_interval_um** (*float*, version `1.3`): The advance between stage moves in micron units, a float. Required when **stage_update_mode** is **interval**, and must be a whole multiple of **slice_thickness_um**. It must be `null` for the other modes.
+
+- **stage_translational_tol_um** (*float*): The allowable tolerance for translation stages (X, Y, and Z axes), in micron units. During requested stage movements, requests to individual translation axes for movement will only be sent if the target position is further than this value from the current axis position. A default value of 0.5 micron is included in the `constants` module, but this default will be overwritten by the user-provided value in the configuration file. This value should be significantly smaller than the **slice_thickness_um** to minimize slice thickness variation throughout an experiment. 
 
 - **stage_angular_tol_deg** (*float*): The allowable tolerance for angular stages (R and T axes), in degree units. During requested stage movements, requests to individual angular axes for movement will only be sent if the target position is further than this value from the current axis position. A default value of 0.02 degrees is included in the `constants` module, but this default will be overwritten by the user-provided value in the configuration file. 
 

@@ -2,7 +2,19 @@
 
 The following describes the creation and validation of a configuration file, which is expected to be in the .yml file format. Configuration files are separated into three main sections, namely:
 
-- **config_file_version** (*float*): The `.yml` file format, a float. Specific functionality in the `pytribeam` module is tied to different versions of configuration files. The most current `.yml` file version is `1.0`.
+- **config_file_version** (*float*): The `.yml` file format, a float. Specific functionality in the `pytribeam` module is tied to different versions of configuration files. The most current `.yml` file version is `1.3`. Each version adds keys to the one before it:
+
+  | Version | Adds |
+  |---|---|
+  | `1.0` | The base format. |
+  | `1.1` | `general.EDAX_settings` and the EBSD step `edax_settings` block. |
+  | `1.2` | The optional `general.email_update_settings` block. |
+  | `1.3` | `general.stage_update_mode` and `general.stage_update_interval_um`; the optional `step_general.alignment` and `step_general.autofocus` blocks; the FIB `mill.pattern.advance` block. Version 1.3 rejects `sectioning_axis: FIB_SS` and `beam.run_autofocus`. |
+
+  Files at versions `1.0` to `1.2` run with the stage updating every slice.
+
+  > [!NOTE]
+  > Version `1.3` is specified in this guide ahead of the code. The [development status page](../dev/status.md) tracks the implementation.
 
 - **general** (*dict*): General settings applicable to the entire experiment, a dictionary. Details for individual keys can be found in **[General Settings](./general/index.html)**.
 

@@ -44,10 +44,11 @@ The beam part goes to every step that can absorb it:
 
 - **FIB steps** shift the pattern center by the beam part (see "Pattern advance").
 - **Steps with alignment enabled** re-center the field of view with beam shift after template matching.
-- **Steps with autofocus enabled** search for the working distance near a guess that can include the beam part.
+- **Steps with autofocus enabled** focus on the cut face. The search centers on the configured (or last found) working distance plus $k\,B_n$, where $k$ is `wd_change_per_advance` (default 1.0, from the minimum working example, unverified).
 - **EBSD, EDS, and laser steps** do not absorb the beam part yet.
   Their scan boxes and patterns stay fixed while the face recedes.
   The user reported that the EDAX EBSD scan box drifts in FIB-only runs. +Z sectioning does not have this problem because the stage absorbs the full advance.
+  The EBSD correction is not the FIB one. EBSD images the face with the electron beam at a different tilt, so the scan-box shift must account for the pre-tilt (user, 2026-12-03).
   Pre-flight warns about these steps until their compensation math is derived and verified on hardware.
 
 ## Pattern advance (FIB steps)
@@ -62,8 +63,8 @@ With $o = 0$, slice 1 mills at the YAML center. With $o = 1$, slice 1 mills one 
 This reproduces `nominal_fib_pattern_advance_um` (workflow_fib_ss.py:743) in `never` mode, where $B_n = (n-1)\,t$.
 
 > [!WARNING]
-> The pattern-frame displacement equals the physical face advance only when the face normal lies in the FIB image plane (projection factor 1).
-> The minimum working example assumes factor 1. Hardware has not verified this for other geometries.
+> The advance is a linear shift in the patterning frame. This is valid only when the ion beam is perpendicular to the sample top surface.
+> In that geometry the FIB looks down on the top surface, which holds the fiducial, and cuts perpendicular to it (user, 2026-12-03).
 
 ## Sign conventions
 
@@ -95,6 +96,12 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
 - `run_autofocus` always passes `simulating=True` (auto_functions.py:431). In `find_optimal_wd`, that flag skips one of two `set_wd` calls; the second call runs anyway.
 - `run_autofocus` compares the guess WD with the optimum and returns whichever scores higher.
 - There is one routine (Sobel-variance sharpness, bounded scalar minimization, up to one bounds expansion). There is no registry.
+- The "result on the boundary" check passes `rel_tol=0.05 * lower_bound` to `math.isclose` (auto_functions.py:250-251).
+  The bound is in meters, near 4e-3, so the effective relative tolerance is near 2e-4, or 0.8 µm at 4 mm.
+  The intent was probably 5% of the window width. Block 4 fixes it and states the threshold.
+- The expansion loop (auto_functions.py:254-296) computes `lbd` and `upd` once, before the loop, and runs while `count <= 1`.
+  A boundary hit therefore shifts the window twice in the same direction, whatever the second search finds. The comment says "Only expand the bounds once".
+  The guide specifies the intended behavior: shift once, then re-check.
 
 ### `workflow_fib_ss.py`
 
@@ -132,36 +139,46 @@ general:
 steps:
   fib_mill:
     step_general:
-      alignment:                    # optional; strict keys
+      alignment:                    # optional; strict keys; runs before autofocus
         enabled: true
         reference_image_path: ...
         reference_patch_path: ...
         match_threshold: 0.85
         max_pixel_shift: 2.0
         max_iterations: 3
-        max_beam_shift_um: null
+        max_beam_shift_um: null     # null = the beam's physical limit, read from the microscope
         max_residual_for_pattern_shift_um: null
         use_beam_shift: true
         use_pattern_shift: true
         save_debug_images: true
         debug_dir: null
+    mill:
+      pattern:
+        advance: {axis: y, sign: 1, offset_slices: 0}
+  sem_image:                        # a FIB step cannot enable both alignment and autofocus
+    step_general:
       autofocus:                    # optional; strict keys; method selects a registry entry
         enabled: true
         method: sobel_bounded
-        wd_guess: nominal_plus_advance   # nominal | previous | nominal_plus_advance
+        wd_guess: nominal_plus_advance   # nominal_plus_advance | previous_plus_advance
+        wd_change_per_advance: 1.0
         search_range_mm: 0.2
-        resolution: 768
+        resolution_width_px: 768
         hfw_mm: 0.020
         dwell_us: 3.0
         tolerance_um: 1.0
         max_iterations: 15
-    mill:
-      pattern:
-        advance: {axis: y, sign: 1, offset_slices: 0}
 ```
 
 Files at versions 1.0 to 1.2 parse as before and run as `every_slice`.
-Block 1 settles the exact key names in the guide before any code changes.
+The user approved these key names on 2026-12-03, then renamed `resolution` to `resolution_width_px` and replaced the `wd_guess` options.
+The guide pages are now the specification for every key, default, and error:
+
+- [General Settings](../config_file/general/README.md): `stage_update_mode`, `stage_update_interval_um`.
+- [General Step Settings](../config_file/steps/general/README.md): hook order, `alignment`, `autofocus`.
+- [FIB Settings](../config_file/steps/fib/README.md): `mill.pattern.advance`.
+- [Reference Frame Conventions](../reference_frame/README.md#alignment-sign-conventions): the sign table.
+- [Example](../config_file/example/README.md): `no_stage_update.yml`.
 
 ### Modules
 
@@ -170,10 +187,17 @@ Block 1 settles the exact key names in the guide before any code changes.
   A new routine registers by name and declares its own parameter schema.
 - `alignment.py`: gains the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
 - `workflow.py`: one `perform_step` with optional hooks in a fixed order:
-  retract → stage move (mode-aware) → autofocus → alignment → operation.
+  retract → stage move (mode-aware) → alignment → autofocus → operation.
+  This is the order of the minimum working example: alignment images are taken with autofocus off, at the configured WD, and autofocus runs inside the step's own image.
 - `workflow_fib_ss.py`: deleted once Block 6 lands.
 
 ### Stage recentering
 
 Stage recentering leaves the `alignment` block.
 Periodic stage moves belong to the `interval` stage-update mode, which moves the stage on a schedule and hands the remainder to the beam.
+
+### Beam-shift limits
+
+`alignment.max_beam_shift_um: null` means the physical limit of the step's beam. Validation reads that limit from the microscope, and rejects any configured value above it.
+The plan is to read the AutoScript `beam_shift.limits` property of the electron or ion beam. It reports a range per axis.
+**Unverified:** the sandbox has no AutoScript. Confirm the property name and units on the simulator in Block 3.

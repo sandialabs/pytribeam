@@ -29,6 +29,32 @@ When using the [GUI](../../../gui/README.md), a dynamic list of the available ap
 <!-- cmdrun sh -lc "cat ./list_available_fib_applications.py" -->
 ```
 
+#### advance
+
+*Version `1.3`.* How the pattern center moves from slice to slice when the stage does not absorb the full advance (see **stage_update_mode** in [General Settings](../../general/index.html)).
+Required when **stage_update_mode** is **never** or **interval**. Optional for **every_slice**, where it defaults to `axis: y`, `sign: 1`, `offset_slices: 0`.
+The block rejects unknown keys.
+
+Before slice $n$, the pattern center is the configured **center** plus
+
+$$ \Delta_n = \text{sign} \cdot \left( B_n + o\,t \right) $$
+
+along **axis**, where $B_n$ is the beam-side advance, $o$ is **offset_slices**, and $t$ is **slice_thickness_um**.
+With **stage_update_mode: never**, $B_n = (n-1)\,t$, so slice 1 mills at the configured center (for $o = 0$) and each later slice mills one $t$ further.
+With **every_slice**, $B_n = 0$, so the pattern moves only by $o\,t$.
+If [alignment](../general/index.html#alignment) is enabled with **use_pattern_shift**, the step also adds the final alignment residual.
+
+- **axis** (*str*): The [patterning-frame](../../../reference_frame/index.html#patterning-coordinate-system) axis the pattern advances along, `x` or `y`.
+- **sign** (*int*): The advance direction along **axis**, `1` or `-1`.
+- **offset_slices** (*int*): The number of slice thicknesses to add to every slice's advance, 0 or greater. Use it to start milling beyond the configured center, for example after a manual first cut.
+
+Only the **rectangle**, **regular_cross_section**, and **cleaning_cross_section** types can advance. A **selected_area** pattern with **stage_update_mode** of **never** or **interval** is a validation error.
+
+> [!WARNING]
+> The advance and the residual pattern shift are linear shifts in the patterning frame. This is valid only when the ion beam is perpendicular to the sample top surface.
+> In that geometry the FIB looks down on the top surface, which holds the fiducial, and cuts perpendicular to it. One micron of face advance then moves the pattern one micron in the patterning frame.
+> Other ion-beam angles need a projection correction that pytribeam does not apply.
+
 #### type
 
 There are currently supported pattern types, which must be an enumerated member of the *FIBPatternType** class in the `types` module. Currently supported pattern types include:
