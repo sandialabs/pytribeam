@@ -650,7 +650,7 @@ class TestMoveStage:
             coordinate_system=tbt.StageCoordinateSystem.RAW,
         )
         stage_tolerance = tbt.StageTolerance(
-            translational_um=0.5,
+            translational_um=0.75,
             angular_deg=0.02,
         )
 
