@@ -53,13 +53,13 @@ The beam part goes to every step that can absorb it:
 
 ## Pattern advance (FIB steps)
 
-Each FIB step sets `mill.pattern.advance`: `axis` (`x` or `y`, in the FIB pattern frame), `sign` ($\pm 1$), and `offset_slices` (an integer $o \ge 0$).
+Each FIB step sets `mill.pattern.advance`: `axis` (`x` or `y`, in the FIB pattern frame), and `sign` ($\pm 1$). An `offset_slices` key existed in the first draft. It was removed (decision 39): the minimum working example never set it, and the pattern center does the same job.
 The pattern center for slice $n$ is the YAML center plus
 
-$$ \Delta_n = \text{sign} \cdot \left( B_n + o\, t \right) $$
+$$ \Delta_n = \text{sign} \cdot B_n $$
 
 along `axis`.
-With $o = 0$, slice 1 mills at the YAML center. With $o = 1$, slice 1 mills one slice thickness beyond it.
+Slice 1 mills at the YAML center. To start beyond it, move the YAML center.
 This reproduces `nominal_fib_pattern_advance_um` (workflow_fib_ss.py:743) in `never` mode, where $B_n = (n-1)\,t$.
 
 > [!WARNING]
@@ -202,7 +202,7 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
 
 - `FIBSSControlSettings` (line 87) duplicates `tbt.StepAlignmentSettings` (types.py:1168).
   `perform_fibss_step` copies one into the other on every step (line 1026).
-- Pattern advance `axis="y"`, `sign=1.0`, `offset_slices=0` exist only as `FIBSSControlSettings` defaults (lines 126-128).
+- Pattern advance `axis="y"` and `sign=1.0` exist only as `FIBSSControlSettings` defaults (lines 126-128).
 - `_get_optional_attr` (line 151) tolerates fields that may not exist. The fields do exist, so the shim only hides typos.
 - `move_stage_for_alignment_placeholder` (line 463) raises `NotImplementedError("Don't move the stage yet!")`.
   `use_stage_recenter` still defaults to true (factory.py:3612).
@@ -249,7 +249,7 @@ steps:
         debug_dir: null
     mill:
       pattern:
-        advance: {axis: y, sign: 1, offset_slices: 0}
+        advance: {axis: y, sign: 1}
   sem_image:                        # FIB steps cannot enable autofocus
     step_general:
       autofocus:                    # optional; strict keys; method selects a registry entry
@@ -279,7 +279,7 @@ The guide pages are now the specification for every key, default, and error:
 
 - `advance.py` (new, AutoScript-free; **built in Block 2**): the stage/beam split and the pattern offset.
   - `StageUpdateMode` (`every_slice`, `never`, `interval`) and `PatternAxis` (`x`, `y`) enums.
-  - `AdvanceSplit(total_um, stage_um, beam_um, stage_slices, beam_slices)` and `PatternAdvance(axis, sign, offset_slices)` records, plus `PatternOffset(dx_um, dy_um)`.
+  - `AdvanceSplit(total_um, stage_um, beam_um, stage_slices, beam_slices)` and `PatternAdvance(axis, sign)` records, plus `PatternOffset(dx_um, dy_um)`.
   - `advance.interval_slices(*, slice_thickness_um, interval_um) -> int` returns $k$. It rejects an interval that is not a whole multiple within a relative tolerance of $10^{-9}$, which absorbs YAML float rounding (0.3 / 0.1 = 2.9999999999999996).
   - `advance.split(*, slice_number, slice_thickness_um, mode, interval_um=None) -> AdvanceSplit`.
   - `advance.pattern_offset_um(*, advance_split, slice_thickness_um, pattern_advance) -> PatternOffset`, the nominal offset without the alignment residual.

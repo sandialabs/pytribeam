@@ -84,7 +84,6 @@ steps:
         advance:
           axis: y
           sign: 1
-          offset_slices: 0
         type:
           rectangle:
             center:

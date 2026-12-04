@@ -1170,7 +1170,7 @@ class TestConfigVersion13:
         )
         step = _v13_step(microscope, db, fmt, gs)
         assert step.operation_settings.pattern.advance == tbt.PatternAdvance(
-            axis=tbt.PatternAxis.Y, sign=-1, offset_slices=0
+            axis=tbt.PatternAxis.Y, sign=-1
         )
 
     @pytest.mark.simulated

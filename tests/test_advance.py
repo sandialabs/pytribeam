@@ -219,37 +219,26 @@ def _offset(n, t, mode, advance, interval_um=None):
 
 def test_pattern_offset_never_y_plus():
     # Slice 3 at t = 0.05 um: B = 2 * 0.05 = 0.10 um along +y.
-    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 0))
+    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1))
     assert o.dx_um == 0.0
     assert o.dy_um == pytest.approx(0.10, abs=TOL_UM)
 
 
 def test_pattern_offset_slice_one_is_configured_center():
-    o = _offset(1, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 0))
+    o = _offset(1, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1))
     assert o == (0.0, 0.0)
 
 
-def test_pattern_offset_offset_slices_adds_thicknesses():
-    # Slice 3, offset 1: (2 + 1) * 0.05 = 0.15 um.
-    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 1))
-    assert o.dy_um == pytest.approx(0.15, abs=TOL_UM)
-
-
 def test_pattern_offset_x_minus():
-    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.X, -1, 0))
+    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.X, -1))
     assert o.dx_um == pytest.approx(-0.10, abs=TOL_UM)
     assert o.dy_um == 0.0
 
 
-def test_pattern_offset_every_slice_moves_only_by_offset_slices():
-    zero = _offset(
-        10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1, 0)
-    )
-    two = _offset(
-        10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1, 2)
-    )
-    assert zero == (0.0, 0.0)
-    assert two.dy_um == pytest.approx(4.0, abs=TOL_UM)
+def test_pattern_offset_every_slice_is_zero():
+    # The stage takes the whole advance, so the pattern stays at its center.
+    o = _offset(10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1))
+    assert o == (0.0, 0.0)
 
 
 def test_pattern_offset_interval_uses_beam_remainder():
@@ -258,15 +247,15 @@ def test_pattern_offset_interval_uses_beam_remainder():
         7,
         2.0,
         StageUpdateMode.INTERVAL,
-        PatternAdvance(PatternAxis.Y, 1, 0),
+        PatternAdvance(PatternAxis.Y, 1),
         interval_um=10.0,
     )
     assert o.dy_um == pytest.approx(2.0, abs=TOL_UM)
 
 
-def _mwe_nominal_advance_um(slice_number, t, axis, sign, offset_slices):
+def _mwe_nominal_advance_um(slice_number, t, axis, sign):
     """Copy of workflow_fib_ss.nominal_fib_pattern_advance_um (pre-refactor)."""
-    advance_count = slice_number - 1 + offset_slices
+    advance_count = slice_number - 1
     advance_um = sign * advance_count * t
     if axis == "x":
         return advance_um, 0.0
@@ -276,36 +265,27 @@ def _mwe_nominal_advance_um(slice_number, t, axis, sign, offset_slices):
 def test_pattern_offset_reproduces_minimum_working_example():
     for axis in (PatternAxis.X, PatternAxis.Y):
         for sign in (1, -1):
-            for o_slices in (0, 1, 2):
-                for n in range(1, 51):
-                    got = _offset(
-                        n,
-                        0.05,
-                        StageUpdateMode.NEVER,
-                        PatternAdvance(axis, sign, o_slices),
-                    )
-                    want = _mwe_nominal_advance_um(n, 0.05, axis.value, sign, o_slices)
-                    assert math.isclose(got.dx_um, want[0], abs_tol=TOL_UM)
-                    assert math.isclose(got.dy_um, want[1], abs_tol=TOL_UM)
+            for n in range(1, 51):
+                got = _offset(
+                    n,
+                    0.05,
+                    StageUpdateMode.NEVER,
+                    PatternAdvance(axis, sign),
+                )
+                want = _mwe_nominal_advance_um(n, 0.05, axis.value, sign)
+                assert math.isclose(got.dx_um, want[0], abs_tol=TOL_UM)
+                assert math.isclose(got.dy_um, want[1], abs_tol=TOL_UM)
 
 
 @pytest.mark.parametrize("sign", [0, 2, True, 1.0])
 def test_pattern_offset_rejects_bad_sign(sign):
     with pytest.raises(ValueError, match="sign"):
-        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, sign, 0))
-
-
-@pytest.mark.parametrize("o_slices", [-1, 1.5, True])
-def test_pattern_offset_rejects_bad_offset_slices(o_slices):
-    with pytest.raises(ValueError, match="offset_slices"):
-        _offset(
-            2, 2.0, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, o_slices)
-        )
+        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, sign))
 
 
 def test_pattern_offset_rejects_axis_string():
     with pytest.raises(TypeError):
-        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance("y", 1, 0))
+        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance("y", 1))
 
 
 # --- wd_change_per_advance ----------------------------------------------------
@@ -432,7 +412,7 @@ def _pa(settings, mode, box=True):
 @pytest.mark.parametrize("settings", [None, {}, {"axis": None, "sign": None}])
 def test_pattern_advance_missing_every_slice_defaults(settings):
     assert _pa(settings, StageUpdateMode.EVERY_SLICE) == PatternAdvance(
-        PatternAxis.Y, 1, 0
+        PatternAxis.Y, 1
     )
 
 
@@ -448,13 +428,13 @@ def test_pattern_advance_never_needs_explicit_axis_and_sign():
 
 
 def test_pattern_advance_full_block():
-    got = _pa({"axis": "x", "sign": -1, "offset_slices": 2}, StageUpdateMode.NEVER)
-    assert got == PatternAdvance(PatternAxis.X, -1, 2)
+    got = _pa({"axis": "x", "sign": -1}, StageUpdateMode.NEVER)
+    assert got == PatternAdvance(PatternAxis.X, -1)
 
 
-def test_pattern_advance_offset_slices_defaults_to_zero():
-    got = _pa({"axis": "y", "sign": 1}, StageUpdateMode.NEVER)
-    assert got.offset_slices == 0
+def test_pattern_advance_rejects_removed_offset_slices_key():
+    with pytest.raises(ValueError, match="unknown keys.*offset_slices"):
+        _pa({"axis": "y", "sign": 1, "offset_slices": 0}, StageUpdateMode.NEVER)
 
 
 @pytest.mark.parametrize(
@@ -465,7 +445,6 @@ def test_pattern_advance_offset_slices_defaults_to_zero():
         ({"axis": "y", "sign": 0}, "sign must be 1 or -1"),
         ({"axis": "y", "sign": 1.0}, "sign must be 1 or -1"),
         ({"axis": "y", "sign": True}, "sign must be 1 or -1"),
-        ({"axis": "y", "sign": 1, "offset_slices": -1}, "offset_slices"),
         ({"axis": "y", "sign": 1, "offset": 1}, "unknown keys"),
     ],
 )

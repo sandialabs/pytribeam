@@ -56,7 +56,6 @@ class FIBSSControlSettings(NamedTuple):
 
     fib_pattern_advance_axis: str = "y"
     fib_pattern_advance_sign: float = 1.0
-    fib_pattern_advance_offset_slices: int = 0  # first slice at original pattern center
 
 
 def image_settings_for_alignment_step(step: tbt.Step) -> tbt.ImageSettings:
@@ -124,16 +123,10 @@ def nominal_fib_pattern_advance_um(
 ) -> Tuple[float, float]:
     """Return nominal FIB pattern advance from slice number and slice thickness
 
-    with fib_pattern_advance_offset_slices = 0:
-        slice 1 advances by 0 * slice_thickness_um
-        slice 2 advances by 1 * slice_thickness_um
-
-    with fib_pattern_advance_offset_slices = 1:
-        slice 1 advances by 1 * slice_thickness_um
-        slice 2 advances by 2 * slice_thickness_um
+    slice 1 advances by 0 * slice_thickness_um, slice 2 by 1 * slice_thickness_um.
     """
 
-    advance_count = slice_number - 1 + control.fib_pattern_advance_offset_slices
+    advance_count = slice_number - 1
     advance_um = (
         control.fib_pattern_advance_sign
         * advance_count
@@ -368,7 +361,6 @@ def perform_fibss_step(
     control = FIBSSControlSettings(
         fib_pattern_advance_axis=pattern_advance.axis.value,
         fib_pattern_advance_sign=float(pattern_advance.sign),
-        fib_pattern_advance_offset_slices=pattern_advance.offset_slices,
     )
 
     print(

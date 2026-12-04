@@ -20,7 +20,7 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
 | 7 | GUI configurator entries for the 1.3 keys (stage update, alignment, autofocus, pattern advance), in the repo's current parsing style | not started | | | |
 
-Test count in the sandbox: 272 pass (`-m detached`). That is 118 `test_advance.py`, 64 `test_autofocus.py`, 66 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
+Test count in the sandbox: 267 pass (5 files, after removing `offset_slices`; 272 before). That is 113 `test_advance.py`, 64 `test_autofocus.py`, 66 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
 The other 23 test files fail to collect here, because the sandbox has no AutoScript.
 With a throwaway AutoScript stub (see `AGENTS.md`), `tests/gui/test_gui_experiment_controller.py` passes 64 of 64, and `test_factory.py` and `test_stage.py` collect 39 and 19 tests. The stub does not stand in for the simulator.
 The simulated tier first ran on Block 3 (offline machine, Python 3.8.12, 2026-12-03): 737 passed, 2 failed, 35 skipped (hardware only), 774 collected.
@@ -93,22 +93,33 @@ Baseline claims carried from the code, not re-measured:
 31. **`max_residual_for_pattern_shift_um` is now enforced.** It applies only with `use_pattern_shift`. The parser accepted it before, and no code read it. (Agent, Block 5.)
 32. **The last round still applies its correction without verifying it.** After `max_iterations` rounds the loop returns `NOT_CONVERGED`, but the final beam shift was written. The minimum working example did the same. Kept and documented. See open question 10. (Agent, Block 5.)
 33. **Block 5 removed duplicate and dead code** from `workflow_fib_ss.py` (1195 → 516 lines) and `image.apply_beam_shift_delta`. `workflow_fib_ss.py` stays a bridge until Block 6. (Agent, Block 5.)
+34. **`never` mode warns only for laser steps.** EBSD and EDS steps run without a warning, because the minimum working example used EBSD. Laser thin slicing is unproven. (User, 2026-12-03.)
+35. **A failed alignment restores the last good beam shift.** When the loop ends `NOT_CONVERGED`, `LOW_SCORE`, or `BEAM_SHIFT_LIMIT`, it writes back the last beam shift that produced a converged or measured image, prints that it did, and the run still stops. This replaces decision 32. Block 6 implements it, and the general-step guide page gets a note. (User, 2026-12-03.)
+36. **The residual pattern-shift sign is hardware-verified.** The minimum working example applied (+Δx, −Δy) and it worked. (User, 2026-12-03.)
+37. **Block 6 behavior (User, 2026-12-03):**
+    - The CLI block on `never` (decision 23) is lifted. The GUI stays the recommended entry, because it can exit the loop cleanly.
+    - Alignment and autofocus are subroutines of their step. A step skipped by `frequency` skips both.
+    - A FIB step that follows alignment uses the last alignment image as its ion image and saves it under the FIB step's own filename, in a directory separate from the alignment iteration folder. The alignment folder is extra data, inspected only when a problem appears.
+    - `previous_plus_advance` falls back to the nominal WD with a warning when the log cannot be read.
+38. **EBSD scan-box correction is the next derivation after Block 6**, with hardware checks and scripts (open question 2). (User, 2026-12-03.)
+39. **`offset_slices` is removed.** Every version of `workflow_fib_ss.py` (6 commits, `0e52172` to `9717456`) declared it as a dataclass default of 0, and no call site set it. The pattern center covers the same placement. Removed from `advance.py`, the guide, the example YAML, and the tests; a YAML that still sets it fails with "unknown keys". Separate commit before Block 6. (User, 2026-12-03.)
+40. **The CLI may be deprecated.** The GUI is the recommended entry because it can exit the loop cleanly. Block 6 lifts the `never` block on the CLI and prints no extra notice. Deprecation is a later decision. (User, 2026-12-03.)
 
 ## Open questions
 
-1. Should `never` mode reject EBSD, EDS, and laser steps, or only warn? Current plan: warn at pre-flight.
+1. *(Resolved: decision 34.)*
 2. What is the EDAX EBSD scan-box correction for `never` mode? The user reports drift in FIB-only runs.
    +Z handles it because the stage absorbs the advance. The correction must account for the pre-tilt, because EBSD images the face with the electron beam at another tilt (decision 15). The math must be derived, then verified on hardware.
    Starting point, **unverified**: at the EBSD setup ($\theta = 70°$), a face recession $B$ moves the face $B \sin 70° = 0.940\,B$ in the image plane and $B \cos 70° = 0.342\,B$ along the beam.
    The scan-box shift therefore starts from $0.940\,B$ along the tilt direction, before any tilt-correction foreshortening. The sign and the image axis still have to be derived.
 3. *(Resolved: decision 18.)* Still open: compare the computed $k$ with the slope of the logged autofocus WD versus slice. The `Autofocus` log dataset exists since Block 4.
 4. *(Resolved: decision 15. Projection factor 1 holds when the ion beam is perpendicular to the top surface.)*
-5. The residual pattern-shift sign ($-\Delta y_\text{image}$) is unverified. It needs a deliberate known pattern shift on hardware.
+5. *(Resolved: decision 36. The residual pattern-shift sign worked on hardware in the minimum working example.)*
 6. *(Resolved: decision 10.)*
-7. Should `offset_slices` stay, or does the YAML pattern center cover it?
+7. *(Resolved: decision 39.)*
 8. Does `factory.beam_shift_limit_um` read about 50 µm (electron) and 25 µm (ion) on the microscope? The unit (meters) and the simulator value (±1 m) are confirmed. On the simulator, `max_beam_shift_um: null` sets no practical limit.
 9. Does Block 4's `sobel_bounded` match the minimum working example on the microscope? Compare the WD found and the time per run. Expected changes: slice 1 guesses $t$ lower (off-by-one fix), and a peak within 20 µm of a bound now shifts the window (it shifted only within about 0.8 µm before). The run time is computed from the code at about 42 s for 15 evaluations; it has not been measured.
-10. Should the last alignment round skip its correction when it cannot verify it? Today it writes the beam shift, then reports `NOT_CONVERGED` and stops the run (decision 32).
+10. *(Resolved: decision 35.)*
 
 ## Path forward
 
@@ -196,3 +207,4 @@ How to stage this cleanup is still open. It needs its own discussion.
   Not covered: the simulator (log test), the microscope (convergence, pattern-shift sign), the `workflow_fib_ss.py` wiring (stub import check only).
   Stub run: one error at `tests/conftest.py:96` (`Microscope` has no `connect`). HEAD gives the same error, so it comes from the stub.
   Simulated tier on Block 5 (offline machine, 2026-12-03): `test_alignment`, `test_log`, `test_image` gave 100 passed, 2 skipped; the full suite gave 813 passed, 36 skipped. Before Block 5 it was 773 passed, 36 skipped (+40: 39 detached, 1 simulated). Block 4 and Block 5 import changes are covered by this run.
+- `offset_slices` removal (separate commit before Block 6, decision 39): removed the key from `PatternAdvance`, `pattern_offset_um`, `pattern_advance_parse`, `workflow_fib_ss.py`, the FIB guide page, the design page, and `no_stage_update.yml`. Tests: 5 removed, 1 added (a YAML that still sets the key fails with "unknown keys"); 267 detached pass. Two mutations (`+1` slice on the beam part, key re-allowed) failed 6 and 1 tests. Not run: the simulated tier (`test_factory.py` changed one constructor call).

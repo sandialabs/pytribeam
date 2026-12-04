@@ -79,13 +79,12 @@ class PatternAdvance(NamedTuple):
     """How a FIB pattern center moves from slice to slice.
 
     ``sign`` is +1 or -1 along ``axis`` in the patterning frame (origin at the
-    field-of-view center, +y up). ``offset_slices`` adds that many slice
-    thicknesses to every slice's advance.
+    field-of-view center, +y up). To start milling beyond the configured pattern
+    center, move the center in the YAML.
     """
 
     axis: PatternAxis = PatternAxis.Y
     sign: int = 1
-    offset_slices: int = 0
 
 
 class PatternOffset(NamedTuple):
@@ -216,8 +215,8 @@ def pattern_offset_um(
 ) -> PatternOffset:
     """Return the nominal FIB pattern-center offset for one slice.
 
-    The offset is ``sign * (B_n + offset_slices * t)`` along the advance axis,
-    where ``B_n`` is the beam part of the advance. The alignment residual is
+    The offset is ``sign * B_n`` along the advance axis, where ``B_n`` is the
+    beam part of the advance. The alignment residual is
     not included; the caller adds it.
 
     This is a linear shift in the patterning frame. It is valid only when the
@@ -231,23 +230,13 @@ def pattern_offset_um(
             f"pattern advance sign must be 1 or -1, but "
             f"{pattern_advance.sign!r} was provided."
         )
-    offset_slices = pattern_advance.offset_slices
-    if (
-        not isinstance(offset_slices, int)
-        or isinstance(offset_slices, bool)
-        or offset_slices < 0
-    ):
-        raise ValueError(
-            f"pattern advance offset_slices must be an integer of 0 or greater, "
-            f"but {offset_slices!r} was provided."
-        )
     if not isinstance(pattern_advance.axis, PatternAxis):
         raise TypeError(
             f"pattern advance axis must be a PatternAxis, not "
             f"{type(pattern_advance.axis)}."
         )
 
-    slices = advance_split.beam_slices + offset_slices
+    slices = advance_split.beam_slices
     distance_um = pattern_advance.sign * slices * slice_thickness_um
     if pattern_advance.axis is PatternAxis.X:
         return PatternOffset(dx_um=distance_um, dy_um=0.0)
@@ -308,7 +297,7 @@ def wd_change_per_advance(
 
 # --- YAML configuration (config_file_version 1.3) ---------------------------
 
-_PATTERN_ADVANCE_KEYS = ("axis", "sign", "offset_slices")
+_PATTERN_ADVANCE_KEYS = ("axis", "sign")
 
 
 def stage_update_parse(
@@ -362,9 +351,8 @@ def pattern_advance_parse(
     """Validate a FIB step's ``mill.pattern.advance`` dictionary.
 
     Required for ``never`` and ``interval``, where ``axis`` and ``sign`` must be
-    given explicitly; ``offset_slices`` defaults to 0. Optional for
-    ``every_slice``, where a missing block means ``PatternAdvance()`` (``y``,
-    ``+1``, ``0``). A ``selected_area`` pattern (``pattern_is_box`` false)
+    given explicitly. Optional for ``every_slice``, where a missing
+    block means ``PatternAdvance()`` (``y``, ``+1``). A ``selected_area`` pattern (``pattern_is_box`` false)
     cannot advance: the block must be absent, and ``never`` or ``interval``
     raises ``ValueError``. Returns ``None`` for a ``selected_area`` pattern.
     """
@@ -428,16 +416,4 @@ def pattern_advance_parse(
         sign = defaults.sign
     if not isinstance(sign, int) or isinstance(sign, bool) or sign not in (1, -1):
         raise ValueError(f"{where}.sign must be 1 or -1, but {sign!r} was provided.")
-    offset_slices = settings.get("offset_slices")
-    if offset_slices is None:
-        offset_slices = defaults.offset_slices
-    if (
-        not isinstance(offset_slices, int)
-        or isinstance(offset_slices, bool)
-        or offset_slices < 0
-    ):
-        raise ValueError(
-            f"{where}.offset_slices must be an integer of 0 or greater, but "
-            f"{offset_slices!r} was provided."
-        )
-    return PatternAdvance(axis=axis, sign=sign, offset_slices=offset_slices)
+    return PatternAdvance(axis=axis, sign=sign)
