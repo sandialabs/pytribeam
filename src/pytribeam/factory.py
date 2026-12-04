@@ -197,15 +197,19 @@ def active_beam_with_settings(
     selected_beam = active_imaging_device(microscope=microscope)
     beam = ut.beam_type(selected_beam, microscope)
 
-    voltage_kv = round(beam.high_voltage.value * Conversions.V_TO_KV, 6)
-    voltage_tol_kv = round(voltage_kv * Constants.voltage_tol_ratio, 6)
+    # Not rounded: these are readings, valid by definition, and are often
+    # passed back through validate_beam_settings. Rounding a value at a limit
+    # can push it past the limit (an HFW at its 3.2263976 mm maximum became
+    # 3.226398 mm and was refused). Round where values are displayed instead.
+    voltage_kv = beam.high_voltage.value * Conversions.V_TO_KV
+    voltage_tol_kv = voltage_kv * Constants.voltage_tol_ratio
 
-    current_na = round(beam.beam_current.value * Conversions.A_TO_NA, 6)
-    current_tol_na = round(current_na * Constants.current_tol_ratio, 6)
+    current_na = beam.beam_current.value * Conversions.A_TO_NA
+    current_tol_na = current_na * Constants.current_tol_ratio
 
-    hfw_mm = round(beam.horizontal_field_width.value * Conversions.M_TO_MM, 6)
+    hfw_mm = beam.horizontal_field_width.value * Conversions.M_TO_MM
 
-    working_dist_mm = round(beam.working_distance.value * Conversions.M_TO_MM, 6)
+    working_dist_mm = beam.working_distance.value * Conversions.M_TO_MM
 
     angular_correction = getattr(beam, "angular_correction", None)
     if angular_correction is None:

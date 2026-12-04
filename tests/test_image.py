@@ -1,6 +1,8 @@
 # python standard libraries
+from types import SimpleNamespace
 
 # 3rd party libraries
+import numpy as np
 import pytest
 from PIL import Image as pil_img
 
@@ -578,6 +580,222 @@ class TestAvailableDetectors:
             img.get_available_insertable_detector_states(microscope=microscope)
         )
         assert tbt.DetectorType.CBS in insertable_states
+
+
+class _BrokenDetectorMicroscope:
+    """A stand-in microscope left on a detector that raises on every read
+    (as External did on a real tool), until a supported type is selected."""
+
+    class _Setting:
+        def __init__(self, scope, name):
+            self._scope, self._name = scope, name
+
+        @property
+        def value(self):
+            if self._scope.broken:
+                raise RuntimeError(f"cannot read {self._name} of External detector")
+            return self._scope.values[self._name]
+
+        @value.setter
+        def value(self, new):
+            self._scope.values[self._name] = new
+            if self._name == "type":
+                self._scope.broken = new == "External"
+
+    def __init__(self):
+        self.broken = True
+        self.values = {"type": "External", "mode": "None"}
+        self.device = tbt.Device.ELECTRON_BEAM.value
+        self.detector = SimpleNamespace(
+            type=self._Setting(self, "type"),
+            mode=self._Setting(self, "mode"),
+            brightness=self._Setting(self, "brightness"),
+            contrast=self._Setting(self, "contrast"),
+        )
+        self.imaging = SimpleNamespace(
+            get_active_device=lambda: self.device,
+            set_active_device=lambda d: setattr(self, "device", int(d)),
+        )
+
+
+class TestSetDetector:
+    @pytest.mark.simulated
+    def test_works_from_an_unreadable_detector(self):
+        """Nothing about the current detector is read before switching."""
+        microscope = _BrokenDetectorMicroscope()
+        with pytest.raises(RuntimeError):  # reading the current state fails
+            microscope.detector.brightness.value
+
+        assert img.set_detector(
+            microscope,
+            tbt.Device.ELECTRON_BEAM,
+            tbt.DetectorType.ETD,
+            tbt.DetectorMode.SECONDARY_ELECTRONS,
+        )
+        assert microscope.values["type"] == tbt.DetectorType.ETD.value
+        assert microscope.values["mode"] == tbt.DetectorMode.SECONDARY_ELECTRONS.value
+
+    @pytest.mark.simulated
+    def test_mode_is_optional(self):
+        microscope = _BrokenDetectorMicroscope()
+        img.set_detector(microscope, tbt.Device.ION_BEAM, tbt.DetectorType.ETD)
+        assert microscope.device == tbt.Device.ION_BEAM.value
+        assert microscope.values == {"type": "ETD", "mode": "None"}
+
+    @pytest.mark.simulated
+    def test_on_the_simulator(self, microscope):
+        """Selects ETD with SE on the electron beam, then puts back the start."""
+        with img.detector_settings_restored(microscope, tbt.Device.ELECTRON_BEAM):
+            img.set_detector(
+                microscope,
+                tbt.Device.ELECTRON_BEAM,
+                tbt.DetectorType.ETD,
+                tbt.DetectorMode.SECONDARY_ELECTRONS,
+            )
+            assert microscope.detector.type.value == tbt.DetectorType.ETD.value
+            assert (
+                microscope.detector.mode.value
+                == tbt.DetectorMode.SECONDARY_ELECTRONS.value
+            )
+
+
+def _focus_scene(n=512):
+    """Edges and texture at several scales, like a patterned sample."""
+    y, x = np.indices((n, n))
+    img = 80 + 60 * ((x // 24 + y // 24) % 2)
+    img = img + 25 * np.sin(x / 3.1) * np.cos(y / 4.7)
+    img = img + 40 * (np.hypot(x - n / 2, y - n / 2) < n / 6)
+    return img.astype(float)
+
+
+def _blur(img, sigma):
+    if sigma == 0:
+        return img
+    k = np.arange(-int(4 * sigma) - 1, int(4 * sigma) + 2)
+    g = np.exp(-(k**2) / (2 * sigma**2))
+    g /= g.sum()
+    out = np.apply_along_axis(lambda r: np.convolve(r, g, "same"), 1, img)
+    return np.apply_along_axis(lambda c: np.convolve(c, g, "same"), 0, out)
+
+
+class TestFocusMetric:
+    BLURS = [0, 1, 2, 3, 5, 8]
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize("noise", [5, 20, 40, 60])
+    def test_decreases_with_blur_despite_noise(self, noise):
+        """On noisy frames the score still falls with every step of blur.
+
+        A plain Laplacian variance (the previous MCP score) is flat or even
+        rises with blur here, because shot noise dominates it."""
+        rng = np.random.default_rng(noise)
+        base = _focus_scene()
+        frames = [_blur(base, s) + rng.normal(0, noise, base.shape) for s in self.BLURS]
+        bin_px = img.focus_bin(frames[0])  # one binning for the whole series
+        scores = [img.focus_metric(f, bin_px=bin_px) for f in frames]
+        assert all(a > b for a, b in zip(scores, scores[1:])), scores
+
+    @pytest.mark.simulated
+    def test_needs_both_binning_and_noise_subtraction(self):
+        """Each half of the metric is needed: with very noisy frames, neither
+        binning too little nor skipping the noise subtraction tracks focus."""
+        rng = np.random.default_rng(80)
+        base = _focus_scene()
+        frames = [_blur(base, s) + rng.normal(0, 80, base.shape) for s in self.BLURS]
+
+        def ranks_correctly(scores):
+            return all(a > b for a, b in zip(scores, scores[1:]))
+
+        chosen = img.focus_bin(frames[0])
+        assert ranks_correctly([img.focus_metric(f, bin_px=chosen) for f in frames])
+        assert not ranks_correctly([img.focus_metric(f, bin_px=1) for f in frames])
+        # Left to choose for itself, the metric bins enough to cope.
+        assert img.focus_metric(frames[0]) > img.focus_metric(frames[-1])
+        assert img.focus_metric(frames[0]) == img.focus_metric(frames[0], bin_px=chosen)
+
+        def without_subtraction(v, b):
+            h, w = (v.shape[0] // b) * b, (v.shape[1] // b) * b
+            vb = v[:h, :w].reshape(h // b, b, w // b, b).mean(axis=(1, 3))
+            lap = (
+                -4 * vb[1:-1, 1:-1]
+                + vb[:-2, 1:-1]
+                + vb[2:, 1:-1]
+                + vb[1:-1, :-2]
+                + vb[1:-1, 2:]
+            )
+            return lap.var() / vb.mean() ** 2
+
+        assert not ranks_correctly([without_subtraction(f, 4) for f in frames])
+        assert ranks_correctly([img.focus_metric(f, bin_px=4) for f in frames])
+
+    @pytest.mark.simulated
+    def test_plain_laplacian_fails_where_this_succeeds(self):
+        """Documents why the metric bins and subtracts noise."""
+        rng = np.random.default_rng(0)
+        base = _focus_scene()
+        sharp = base + rng.normal(0, 40, base.shape)
+        blurred = _blur(base, 8) + rng.normal(0, 40, base.shape)
+
+        def plain(v):
+            lap = (
+                -4 * v[1:-1, 1:-1]
+                + v[:-2, 1:-1]
+                + v[2:, 1:-1]
+                + v[1:-1, :-2]
+                + v[1:-1, 2:]
+            )
+            return lap.var() / np.mean(v**2)
+
+        assert plain(blurred) >= plain(sharp)  # the old score ranks them wrongly
+        b = img.focus_bin(sharp)
+        assert img.focus_metric(sharp, b) > 2 * img.focus_metric(blurred, b)
+
+    @pytest.mark.simulated
+    def test_independent_of_brightness(self):
+        rng = np.random.default_rng(1)
+        base = _blur(_focus_scene(), 1)
+        dim = base + rng.normal(0, 5, base.shape)
+        bright = 2 * base + rng.normal(0, 10, base.shape)  # same SNR, twice the level
+        b = img.focus_bin(dim)
+        assert img.focus_metric(dim, b) == pytest.approx(
+            img.focus_metric(bright, b), rel=0.1
+        )
+
+    @pytest.mark.simulated
+    def test_noise_estimate(self):
+        rng = np.random.default_rng(2)
+        base = _blur(_focus_scene(), 3)
+        for noise in (5, 20, 40):
+            est = img.noise_sigma(base + rng.normal(0, noise, base.shape))
+            assert est == pytest.approx(noise, rel=0.15)
+
+    @pytest.mark.simulated
+    def test_bin_choice_follows_noise(self):
+        rng = np.random.default_rng(3)
+        # Smooth content, so the neighbour-difference noise estimate sees only
+        # the added noise. (Fine texture that changes pixel to pixel reads as
+        # noise to it too, which only means a little more binning.)
+        smooth = _blur(_focus_scene(), 8)
+        assert img.focus_bin(smooth + rng.normal(0, 1, smooth.shape)) == 1
+        assert img.focus_bin(smooth + rng.normal(0, 6, smooth.shape)) == 4
+        assert img.focus_bin(smooth + rng.normal(0, 40, smooth.shape)) == 8
+
+    @pytest.mark.simulated
+    def test_bad_input(self):
+        with pytest.raises(ValueError, match="2-D"):
+            img.focus_metric(np.zeros((4, 4, 3)))
+        with pytest.raises(ValueError, match="too small"):
+            img.focus_metric(np.zeros((10, 10)), bin_px=8)
+
+    @pytest.mark.simulated
+    def test_on_simulator_frames(self, microscope):
+        """Runs on real AutoScript frame data; ranks only within one series."""
+        frame = microscope.imaging.grab_frame()
+        data = np.asarray(frame.data, dtype=float)
+        b = img.focus_bin(data)
+        sharp = img.focus_metric(data, b)
+        assert np.isfinite(sharp)
+        assert img.focus_metric(_blur(data, 4), b) < sharp
 
 
 class TestSetImagingDevice:
