@@ -25,7 +25,8 @@
   - **interval**: The stage moves every **stage_update_interval_um** of advance, and the beam side absorbs the remainder. **Not yet supported:** the configuration validates, but the experiment stops with an error before the first stage move.
 
   > [!WARNING]
-  > With **never** or **interval**, EBSD, EDS, and laser steps do not yet track the receding cut face. Their scan boxes and patterns stay fixed while the face moves. Pre-flight validation prints a warning for each such step.
+  > With **never** or **interval**, laser patterns do not yet track the receding cut face, and thin slicing with the laser is not proven. Pre-flight validation prints a warning for each laser step.
+  > EBSD and EDS steps run without a warning. Their scan boxes stay fixed while the face recedes, because the scan-box correction is not derived yet.
 
 - **stage_update_interval_um** (*float*, version `1.3`): The advance between stage moves in micron units, a float. Required when **stage_update_mode** is **interval**, and must be a whole multiple of **slice_thickness_um**. It must be `null` for the other modes.
 

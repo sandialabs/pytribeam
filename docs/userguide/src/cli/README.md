@@ -3,5 +3,5 @@
 To come
 
 > [!NOTE]
-> The command line runs only **stage_update_mode: every_slice** (the default). A file with **never** or **interval** stops with an error before the first slice.
-> Until the two slice loops merge, run **never** files from the [GUI](../gui/index.html). The GUI runner advances FIB patterns and runs alignment in that mode.
+> The command line and the [GUI](../gui/index.html) run the same slice loop, so **stage_update_mode: never** runs from either one. A file with **interval** stops with an error at the first stage move, before any motion.
+> The GUI is the recommended entry, because it can stop the loop cleanly. The command line may be deprecated.

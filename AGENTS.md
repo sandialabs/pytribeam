@@ -38,15 +38,14 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 
 ## Layout
 
-- `src/pytribeam/workflow.py`: pre-flight check, experiment setup, per-step dispatch, slice loop.
+- `src/pytribeam/workflow.py`: pre-flight check, experiment setup, the one slice loop (`perform_step`: stage move, alignment, FIB pattern advance, operation), per-step dispatch.
 - `src/pytribeam/factory.py`: YAML dictionaries to validated settings objects, one function per block.
 - `src/pytribeam/types.py`: settings records (`NamedTuple`) and enums, including `YMLFormatVersion`.
 - `src/pytribeam/stage.py`: stage moves and per-slice target positions.
 - `src/pytribeam/image.py`, `fib.py`, `laser.py`, `insertable_devices.py`: hardware operations.
-- `src/pytribeam/advance.py`: the stage/beam split of each slice's advance and the FIB pattern offset (AutoScript-free).
+- `src/pytribeam/advance.py`: the stage/beam split of each slice's advance, the FIB pattern offset, and the laser warning rule (AutoScript-free).
 - `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, shift conversion, and the alignment loop `run` (AutoScript-free).
 - `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser, the `METHODS` registry, and the routines (`sobel_bounded`). AutoScript-free: it takes the microscope as an argument.
-- `src/pytribeam/workflow_fib_ss.py`: the FIB-only minimum working example (to be folded into `workflow.py`).
 - `src/pytribeam/log.py`: the HDF5 experiment log.
 - `src/pytribeam/GUI/`: the Tk GUI (configurator and runner).
 - `tests/`: one file per module. `conftest.py` builds YAML configs in code.

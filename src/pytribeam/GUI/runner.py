@@ -17,7 +17,6 @@ from pytribeam import __version__
 import pytribeam.GUI.CustomTkinterWidgets as ctk
 from pytribeam.GUI.config_ui.App import Configurator
 from pytribeam import workflow, stage, utilities, log, laser, insertable_devices
-from pytribeam import workflow_fib_ss
 import pytribeam.types as tbt
 
 # Import refactored common utilities

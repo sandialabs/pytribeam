@@ -862,6 +862,21 @@ class TestAutofocusApply:
         assert found == pytest.approx([4.004, 4.004025, 4.00405], abs=1e-12)
 
     @pytest.mark.simulated
+    def test_previous_plus_advance_warns_and_uses_nominal_without_a_log(
+        self, monkeypatch, temp_dir
+    ):
+        def unreadable(**kwargs):
+            raise OSError("log is locked")
+
+        monkeypatch.setattr(img.log, "autofocus_rows", unreadable)
+        with pytest.warns(UserWarning, match="Using nominal_plus_advance"):
+            guesses, _ = self._run(
+                monkeypatch, temp_dir, af.WDGuess.PREVIOUS_PLUS_ADVANCE
+            )
+        # Every guess is nominal + k * B_n: 4.0, 4.000025, 4.00005 mm.
+        assert guesses == pytest.approx([4.0, 4.000025, 4.00005], abs=1e-12)
+
+    @pytest.mark.simulated
     def test_previous_plus_advance_reads_the_log(self, monkeypatch, temp_dir):
         guesses, _ = self._run(monkeypatch, temp_dir, af.WDGuess.PREVIOUS_PLUS_ADVANCE)
         # Each guess is the last logged WD plus k * 0.05 um = 0.000025 mm.

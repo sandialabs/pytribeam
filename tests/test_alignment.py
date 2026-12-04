@@ -502,6 +502,7 @@ def test_run_stops_on_a_low_score_without_correcting(tmp_path, references):
     assert got.iterations == 1
     assert scope.writes == []
     assert "below match_threshold 0.85" in got.detail
+    assert "Restored" not in got.detail  # nothing was written, nothing to restore
 
 
 def test_run_reports_not_converged_after_max_iterations(tmp_path, scene, references):
@@ -511,10 +512,36 @@ def test_run_reports_not_converged_after_max_iterations(tmp_path, scene, referen
     assert got.status is AlignmentStatus.NOT_CONVERGED
     assert got.iterations == 3
     assert scope.iterations == [1, 2, 3]
-    # The last round still applies its correction, unverified (first FIB-only
-    # experiments did the same).
+    # Rounds 1 and 2 write a correction. Round 3 writes none, because it could
+    # not be verified. The failure then restores the starting beam shift.
     assert len(scope.writes) == 3
+    assert scope.writes[-1] == (0.0, 0.0)
+    assert scope.beam_shift_m == (0.0, 0.0)
+    assert got.beam_shift_end_m == got.beam_shift_start_m
     assert "after 3 rounds" in got.detail
+    assert "Restored the beam shift" in got.detail
+
+
+def test_run_restores_a_nonzero_starting_beam_shift_on_failure(
+    tmp_path, scene, references
+):
+    start = (2.0e-6, -1.0e-6)
+    scope = _FakeScope(tmp_path, scene, drift_px=(6.0, -4.0), gain=0.0)
+    scope.beam_shift_m = start
+    got = _run(_settings(references, tmp_path, max_iterations=2), scope)
+    assert got.status is AlignmentStatus.NOT_CONVERGED
+    assert scope.beam_shift_m == start
+    assert got.beam_shift_end_m == start
+    assert "(2, -1) um" in got.detail
+
+
+def test_run_does_not_restore_after_a_converged_run(tmp_path, scene, references):
+    scope = _FakeScope(tmp_path, scene, drift_px=(6.0, -4.0))
+    got = _run(_settings(references, tmp_path), scope)
+    assert got.status is AlignmentStatus.CONVERGED
+    assert scope.beam_shift_m != (0.0, 0.0)
+    assert got.beam_shift_end_m == scope.beam_shift_m
+    assert got.detail == ""
 
 
 def test_run_stops_before_a_correction_beyond_the_beam_shift_limit(
@@ -526,6 +553,24 @@ def test_run_stops_before_a_correction_beyond_the_beam_shift_limit(
     assert scope.writes == []
     assert got.beam_shift_end_m == got.beam_shift_start_m
     assert "max_beam_shift_um 5.0" in got.detail
+
+
+def test_run_restores_earlier_corrections_when_a_later_one_hits_the_limit(
+    tmp_path, scene, references
+):
+    # Round 1 writes (-6, -4) um, within the 7 um limit. A gain of 0.5 leaves a
+    # (3, -2) px residual, so round 2 needs (-9, -6) um, beyond the limit on x.
+    # The run restores (0, 0).
+    scope = _FakeScope(tmp_path, scene, drift_px=(6.0, -4.0), gain=0.5)
+    settings = _settings(references, tmp_path, max_beam_shift_um=7.0)
+    got = _run(settings, scope)
+    assert got.status is AlignmentStatus.BEAM_SHIFT_LIMIT
+    assert got.iterations == 2
+    assert len(scope.writes) == 2
+    assert scope.writes[0] == pytest.approx((-6.0e-6, -4.0e-6), abs=0.05e-6)
+    assert scope.writes[1] == (0.0, 0.0)
+    assert scope.beam_shift_m == (0.0, 0.0)
+    assert "Restored the beam shift" in got.detail
 
 
 def test_run_beam_shift_limit_applies_per_axis(tmp_path, scene, references):

@@ -3817,14 +3817,13 @@ def step(
         stage_settings=stage_settings,
     )
 
-    if general_settings.stage_update_mode != advance.StageUpdateMode.EVERY_SLICE and (
-        step_type in (tbt.StepType.EBSD, tbt.StepType.EDS, tbt.StepType.LASER)
-    ):
-        warnings.warn(
-            f"Step '{step_name}' is a '{step_type.value}' step with "
-            f"stage_update_mode '{general_settings.stage_update_mode.value}'. Its "
-            "scan box or pattern does not yet track the receding cut face."
-        )
+    mode_warning = advance.mode_warning_compose(
+        mode=general_settings.stage_update_mode,
+        step_name=step_name,
+        step_type=step_type.value,
+    )
+    if mode_warning is not None:
+        warnings.warn(mode_warning)
 
     step_object = tbt.Step(
         type=step_type,

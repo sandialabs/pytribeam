@@ -47,7 +47,7 @@ Frame page, "Alignment sign conventions"):
   2 to 3 iterations on the microscope in the first FIB-only experiments.
 - Residual pattern shift (:func:`pattern_shift_compute`): a final residual
   ``(dx, dy)`` moves the pattern center by ``(+dx, -dy)`` in the patterning
-  frame (+y up). UNVERIFIED on hardware (status page, open question 5).
+  frame (+y up). Hardware-verified in the first FIB-only experiments.
 
 Python compatibility: Python 3.8. No new dependencies beyond packages already
 used in the project.
@@ -1407,8 +1407,13 @@ def run(
       nothing written).
 
     After ``max_iterations`` rounds without convergence the status is
-    ``NOT_CONVERGED``. The last round still applies its correction, which the
-    run does not verify (the behavior of the first FIB-only experiments).
+    ``NOT_CONVERGED``. The last round applies no correction, because the run
+    could not verify it.
+
+    A failed run (``NOT_CONVERGED``, ``LOW_SCORE``, or ``BEAM_SHIFT_LIMIT``)
+    restores the beam shift it read at the start, prints that it did, and notes
+    it in ``detail``. That value is the last one known to be good: the previous
+    slice converged there, or the user set it.
 
     Measurement outcomes never raise, so the caller can log every result and
     then call :func:`result_check`. Hardware errors from the callables
@@ -1441,6 +1446,19 @@ def run(
             detail=detail,
         )
 
+    def failure(status, measurement, detail):
+        nonlocal current_m
+        if current_m != start_m:
+            beam_shift_write(start_m[0], start_m[1])
+            current_m = start_m
+            note = (
+                "Restored the beam shift to the value before this run: "
+                f"({start_m[0] / _UM_TO_M:.4g}, {start_m[1] / _UM_TO_M:.4g}) um."
+            )
+            print(f"\n\t{note}")
+            detail = f"{detail} {note}"
+        return result(status, measurement, detail)
+
     measurement = None
     for iteration in range(1, settings.max_iterations + 1):
         image_path = image_acquire(iteration)
@@ -1467,7 +1485,7 @@ def run(
         )
 
         if measurement.score < settings.match_threshold:
-            return result(
+            return failure(
                 AlignmentStatus.LOW_SCORE,
                 measurement,
                 f"Template match score {measurement.score:.4f} in round {iteration} "
@@ -1478,13 +1496,15 @@ def run(
         if residual_px <= settings.max_pixel_shift:
             return result(AlignmentStatus.CONVERGED, measurement)
 
+        if iteration == settings.max_iterations:
+            break
         new_m = beam_shift_compute(
             current_m=current_m, shift_m=measurement.relative_shift_m
         )
         if settings.max_beam_shift_um is not None and not beam_shift_within(
             shift_m=new_m, limit_um=settings.max_beam_shift_um
         ):
-            return result(
+            return failure(
                 AlignmentStatus.BEAM_SHIFT_LIMIT,
                 measurement,
                 f"The correction in round {iteration} needs a beam shift of "
@@ -1494,7 +1514,7 @@ def run(
         beam_shift_write(new_m[0], new_m[1])
         current_m = new_m
 
-    return result(
+    return failure(
         AlignmentStatus.NOT_CONVERGED,
         measurement,
         f"The residual is {residual_px:.3f} px after {settings.max_iterations} "
@@ -1526,8 +1546,8 @@ def pattern_shift_compute(
 
     Zero unless ``use_pattern_shift`` is true. Sign convention: a final
     residual ``(dx, dy)`` (image axes) moves the pattern center by
-    ``(+dx, -dy)``, because the patterning frame has +y up. UNVERIFIED on
-    hardware. Raises ``ValueError`` when the residual exceeds
+    ``(+dx, -dy)``, because the patterning frame has +y up. Hardware-verified
+    in the first FIB-only experiments. Raises ``ValueError`` when the residual exceeds
     ``max_residual_for_pattern_shift_um``.
     """
 

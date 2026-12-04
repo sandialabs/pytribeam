@@ -140,12 +140,12 @@ These are the conventions in the code today. Each one also goes on the guide pag
 |---|---|---|---|
 | Template-match position | image pixels | upper-left corner of the matched patch; +x right, +y down | `alignment.template_match`, `alignment.template_match_subpixel` |
 | Template-match shift | image pixels | current minus baseline | `alignment.relative_shift_px` |
-| Shift in meters | image plane | pixel shift times $\text{HFW} / \text{width}_\text{px}$ (square pixels, full frame) | `workflow_fib_ss.compute_image_pixel_size_m`, `alignment.px_to_dist_m` |
-| Beam-shift correction | beam-shift frame | new $= (x - \Delta x,\; y + \Delta y)$ | `image.apply_beam_shift_delta` (image.py:839) and a duplicate at workflow_fib_ss.py:377 |
-| Residual pattern shift | pattern frame, +y up | pattern $\Delta = (+\Delta x_\text{image},\; -\Delta y_\text{image})$ | `workflow_fib_ss.pattern_shift_from_image_shift_m` |
+| Shift in meters | image plane | pixel shift times $\text{HFW} / \text{width}_\text{px}$ (square pixels, full frame) | `alignment.pixel_size_compute`, `alignment.px_to_dist_m` |
+| Beam-shift correction | beam-shift frame | new $= (x - \Delta x,\; y + \Delta y)$ | `alignment.beam_shift_compute` (Block 5 removed the two older copies) |
+| Residual pattern shift | pattern frame, +y up | pattern $\Delta = (+\Delta x_\text{image},\; -\Delta y_\text{image})$ | `alignment.pattern_shift_compute` |
 
 The beam-shift sign converged in 2 to 3 iterations on the microscope (docstring of workflow_fib_ss.py:377; the iteration logs are not in the repo).
-The residual pattern-shift sign is marked "TODO validate" in the code. Hardware has not checked it.
+The residual pattern-shift sign was marked "TODO validate" in the code. The user confirmed on 2026-12-03 that it worked as intended on hardware (decision 36).
 
 ## Inventory of the minimum working example (state on 2026-12-03, before refactor)
 
@@ -197,8 +197,8 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
 | `TypeError` fallback for an `image_operation` without `suffix` | Deleted. `image_operation` accepts `suffix`. |
 | `TemplateMatchSettings.match_threshold` default 0.8 | 0.85, the guide default (decision 12.8). |
 | Alignment results not logged | Logged to the `Alignment` dataset, before `result_check`. |
-| Last round applies a correction it never verifies | Kept (first FIB-only experiments did this). The guide says so. |
-| A FIB step with alignment disabled skips its ion image | Still open. Block 6. |
+| Last round applies a correction it never verifies | Changed in Block 6 (decision 35): the last round applies none, and a failed run restores the beam shift it read at the start. |
+| A FIB step with alignment disabled skips its ion image | Fixed in Block 6: `perform_step` takes the ion image unless alignment already did. |
 
 - `FIBSSControlSettings` (line 87) duplicates `tbt.StepAlignmentSettings` (types.py:1168).
   `perform_fibss_step` copies one into the other on every step (line 1026).
@@ -219,7 +219,7 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
 ### GUI
 
 - `experiment_controller._execute_step` ran `perform_fibss_step` twice per step in FIB_SS mode. **Fixed in Block 0.**
-- `GUI/runner.py:20` imports `workflow_fib_ss` and never uses it.
+- `GUI/runner.py:20` imported `workflow_fib_ss` and never used it. **Removed in Block 6**, with the module.
 
 ## Target design
 
@@ -286,7 +286,8 @@ The guide pages are now the specification for every key, default, and error:
   - `advance.wd_change_per_advance(*, pre_tilt_deg, stage_tilt_deg, rotation_side_sign) -> float`, $k = |\sin(s\varphi + T)|$.
   - **Block 3:** `advance.stage_update_parse(*, mode_value, interval_um, slice_thickness_um)` and `advance.pattern_advance_parse(*, settings, mode, pattern_is_box, step_name)`, the strict YAML parsers for the general keys and `mill.pattern.advance`.
   - **Block 3:** `advance.stage_slice_number(*, slice_number, slice_thickness_um, mode, interval_um=None) -> int` returns $m = S_n/t + 1$. `stage.stage_slice_number(*, slice_number, general_settings)` passes $m$ to the unchanged `stage.target_position`, so `every_slice` keeps $m = n$ and `never` uses $m = 1$. It raises `NotImplementedError` for `interval`. `stage.step_start_position` and the GUI stage-move planner call it.
-  - Not yet wired in: the FIB operation calls `pattern_offset_um` in Block 6. Until then `workflow_fib_ss` computes the same offset (tested against it for slices 1 to 50).
+  - **Block 6:** wired in. `workflow.pattern_offset_compute` calls `pattern_offset_um`, then `advance.pattern_offset_add(*, nominal, residual)` adds the alignment residual. `test_advance.py` still checks the offset against a copy of the deleted `nominal_fib_pattern_advance_um` for slices 1 to 50.
+  - **Block 6:** `advance.mode_warning_compose(*, mode, step_name, step_type) -> Optional[str]` returns the pre-flight warning. Only laser steps warn, and only when the stage does not follow the advance (decision 34).
 - `autofocus.py` (new; **parser built in Block 3**): `AutofocusMethod`, `WDGuess`, `SobelBoundedSettings`, `AutofocusSettings`, the `METHODS` registry (method → settings record and parser), and `autofocus.settings_parse(*, settings, step_name)`.
   A new routine registers by name and declares its own parameter parser. **Block 4** added the routine:
   - `MethodEntry` gained `run`. `autofocus.run(*, settings, microscope, beam_name, guess_wd_mm, sleep)` dispatches to it and returns `AutofocusResult` (guess, search result, WD used, both scores, evaluations, window shifts, on-boundary flag; WDs in mm).
@@ -306,7 +307,12 @@ The guide pages are now the specification for every key, default, and error:
   retract → stage move (mode-aware) → alignment → autofocus → operation.
   This is the order of the minimum working example: alignment images are taken with autofocus off, at the configured WD, and autofocus runs inside the step's own image.
 - `factory.py` (**Block 3**): `alignment_settings`, `autofocus_settings`, and `beam_shift_limit_um` add the microscope- and step-dependent checks on top of the pure parsers: the step-type rules, the physical beam-shift limit, and the computed $k$.
-- `workflow_fib_ss.py`: deleted once Block 6 lands. Until then it reads the pattern advance from `mill.pattern.advance`, and the GUI runner dispatches to it when `stage_update_mode` is `never`.
+- `workflow_fib_ss.py`: **deleted in Block 6.** `workflow.perform_step` is the only loop. The GUI runner and the CLI both call it.
+  - `workflow.alignment_run(*, step, general_settings, microscope, slice_number)` builds the callables, calls `alignment.run`, logs with `log.alignment`, then `alignment.result_check`.
+  - `workflow.alignment_image_acquire` takes one alignment image into `<exp_dir>/<step>_alignment/`.
+  - `workflow.alignment_image_keep` copies the last alignment image to `<exp_dir>/<step>/<slice>.tif`, the ion image of a FIB step.
+  - `workflow.pattern_offset_compute` adds `advance.pattern_offset_um` and the alignment residual. `fib.pattern_shift` applies it.
+  - `advance.mode_warning_compose` is the pre-flight warning rule (laser steps only).
 
 ### Stage recentering
 

@@ -109,10 +109,9 @@ Each convention below is stated where the code makes the number.
 | Measured shift in length | image plane, meters | The pixel shift times the pixel size, $\text{HFW} / \text{image width in pixels}$. This assumes square pixels and a full-frame scan. |
 | Beam-shift correction | beam shift | For a measured shift $(\Delta x, \Delta y)$, the new beam shift is $(x - \Delta x,\; y + \Delta y)$. |
 | Residual pattern shift | patterning, +y up | A residual $(\Delta x, \Delta y)$ moves the pattern center by $(+\Delta x,\; -\Delta y)$. |
-| Pattern advance | patterning | $\text{sign} \cdot (B_n + o\,t)$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
+| Pattern advance | patterning | $\text{sign} \cdot B_n$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
 
 The pattern advance and the residual pattern shift are linear only when the ion beam is perpendicular to the sample top surface.
 An EBSD scan box needs a different correction: EBSD images the face with the electron beam at another tilt, so a box shift must account for the pre-tilt. pytribeam does not yet shift EBSD scan boxes.
 
-The beam-shift sign converged on the microscope in the first FIB-only experiments.
-Hardware has not yet confirmed the residual pattern-shift sign.
+Both signs are hardware-verified: the first FIB-only experiments converged with the beam-shift rule, and the residual pattern shift placed patterns as intended (user, 2026-12-03).

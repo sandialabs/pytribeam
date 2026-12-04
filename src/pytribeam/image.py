@@ -147,8 +147,6 @@ import pytribeam.advance as advance
 import pytribeam.autofocus as autofocus
 import pytribeam.log as log
 
-# from pytribeam.workflow_fib_ss import ShiftDistanceM
-
 
 def get_available_detector_types(
     microscope: tbt.Microscope, device: Optional[tbt.Device] = None
@@ -1957,7 +1955,6 @@ def image_operation(
     general_settings: tbt.GeneralSettings,
     slice_number: int,
     suffix: Optional[int] = None,
-    perform_autofocus: Optional[bool] = True,  # TODO make this better
 ) -> bool:
     """
     Performs an image operation based on the specified settings.
@@ -1990,8 +1987,9 @@ def image_operation(
         save_path = image_directory.joinpath(f"{slice_number:04}_{suffix:02}.tif")
 
     # Autofocus on the cut face (step_general.autofocus, config 1.3). Alignment
-    # images pass perform_autofocus=False, so they keep the configured WD.
-    if step.autofocus_settings.enabled and perform_autofocus:
+    # images use a step copy with autofocus disabled, so they keep the
+    # configured WD.
+    if step.autofocus_settings.enabled:
         image_settings = autofocus_apply(
             step=step,
             image_settings=image_settings,
@@ -2039,14 +2037,24 @@ def autofocus_apply(
     ).beam_um
     previous = None
     if params.wd_guess is autofocus.WDGuess.PREVIOUS_PLUS_ADVANCE:
-        previous = autofocus.previous_select(
-            rows=log.autofocus_rows(
+        try:
+            rows = log.autofocus_rows(
                 step_number=step.number,
                 step_name=step.name,
                 log_filepath=general_settings.log_filepath,
-            ),
-            slice_number=slice_number,
-        )
+            )
+        except OSError as error:
+            warnings.warn(
+                f"Step '{step.name}': the h5 log could not be read for "
+                f"previous_plus_advance ({error}). Using nominal_plus_advance."
+            )
+            rows = []
+        previous = autofocus.previous_select(rows=rows, slice_number=slice_number)
+        if previous is None and slice_number > 1:
+            warnings.warn(
+                f"Step '{step.name}': no earlier autofocus result in the h5 log "
+                f"before slice {slice_number}. Using nominal_plus_advance."
+            )
     guess_wd_mm = autofocus.wd_guess_mm(
         wd_guess=params.wd_guess,
         nominal_wd_mm=beam.settings.working_dist_mm,

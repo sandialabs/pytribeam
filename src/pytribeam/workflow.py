@@ -50,7 +50,10 @@ workflow.perform_step(
   stage, and retract insertable devices.
 - `pre_flight_check`: parse and validate the YAML file, connect to hardware, and
   construct `tbt.ExperimentSettings`.
-- `perform_step`: execute one configured step for one slice.
+- `perform_step`: execute one configured step for one slice, with its optional
+  alignment and autofocus hooks.
+- `alignment_run`: run, log, and check one step's template-matching alignment.
+- `pattern_offset_compute`: return the FIB pattern offset for one slice.
 - `perform_operation`: dispatch operation execution based on the step settings
   type.
 - `ebsd_eds_conflict_free`: validate EBSD/EDS step compatibility constraints.
@@ -74,13 +77,18 @@ The command-line workflow proceeds as follows:
 13. For each executed step:
     - log the pre-operation stage position,
     - retract insertable devices,
-    - move to the step start position,
-    - perform the step operation,
+    - move to the step start position (the stage follows `stage_update_mode`),
+    - run the step's alignment, if enabled,
+    - perform the step operation (autofocus runs inside its image, if enabled),
     - log the post-operation stage position,
     - retract insertable devices again.
 14. Disconnect from the microscope when the experiment completes.
 
 ## Operation dispatch
+
+Alignment and autofocus are subroutines of their step. A step skipped by its
+`frequency` skips both. A FIB step that ran alignment uses the last alignment
+image as its ion image and does not take a second one.
 
 `perform_operation` is implemented with `functools.singledispatch`. Dispatch is
 based on the type of `step.operation_settings`.
@@ -141,20 +149,25 @@ __all__ = [
     "pre_flight_check",
     "setup_experiment",
     "perform_step",
+    "alignment_run",
+    "pattern_offset_compute",
     "run_experiment_cli",
 ]
 
 # Default python modules
 # from functools import singledispatch
 from pathlib import Path
+import shutil
 import sys
-from typing import List
+from typing import List, Optional
 from functools import singledispatch
 import subprocess
 
 # 3rd party module
 
 # Local scripts
+import pytribeam.advance as advance
+import pytribeam.alignment as alignment
 import pytribeam.constants as cs
 import pytribeam.insertable_devices as devices
 import pytribeam.factory as factory
@@ -250,31 +263,34 @@ def _perform_fib_operation(
     ## Returns
 
     - `bool`: True if the FIB operation is performed successfully.
+
+    `perform_step` has already moved the pattern center in `step_settings` by
+    the slice's advance and alignment residual. Alignment, when enabled, has
+    already taken the slice's ion image (`perform_step` copies it to the step
+    folder), so this function takes a second one only when alignment is off.
     """
-    # collect image
-    image_step = tbt.Step(
-        type=tbt.StepType.IMAGE,
-        name=step.name,
-        number=step.number,
-        frequency=step.frequency,
-        stage=step.stage,
-        operation_settings=step_settings.image,
-    )
-    type(image_step.operation_settings)
-    perform_operation(
-        image_step.operation_settings,
-        step=image_step,
-        general_settings=general_settings,
-        slice_number=slice_number,
-    )
-    # mill pattern
+    if not step.alignment_settings.enabled:
+        # collect image
+        image_step = tbt.Step(
+            type=tbt.StepType.IMAGE,
+            name=step.name,
+            number=step.number,
+            frequency=step.frequency,
+            stage=step.stage,
+            operation_settings=step_settings.image,
+        )
+        perform_operation(
+            image_step.operation_settings,
+            step=image_step,
+            general_settings=general_settings,
+            slice_number=slice_number,
+        )
     fib.mill_operation(
         step=step,
         fib_settings=step_settings,
         general_settings=general_settings,
         slice_number=slice_number,
     )
-
     return True
 
 
@@ -712,6 +728,162 @@ def setup_experiment(
     return experiment_settings
 
 
+def alignment_image_acquire(
+    *,
+    step: tbt.Step,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+    iteration: int,
+) -> Path:
+    """Take one alignment image and return its saved path.
+
+    The image uses the step's own image settings (a FIB step's ion image
+    settings) and is saved as
+    `<exp_dir>/<step name>_alignment/<slice>_<iteration>.tif`, so every round
+    leaves an audit trail. The image step carries default (disabled) autofocus
+    settings, so alignment images keep the configured working distance.
+    """
+
+    image_settings = factory.operation_image_settings(step.operation_settings)
+    image_step = tbt.Step(
+        type=tbt.StepType.IMAGE,
+        name=f"{step.name}_alignment",
+        number=step.number,
+        frequency=step.frequency,
+        stage=step.stage,
+        operation_settings=image_settings,
+    )
+    img.image_operation(
+        step=image_step,
+        image_settings=image_settings,
+        general_settings=general_settings,
+        slice_number=slice_number,
+        suffix=iteration,
+    )
+    return Path(general_settings.exp_dir).joinpath(
+        image_step.name, f"{slice_number:04}_{iteration:02}.tif"
+    )
+
+
+def alignment_run(
+    *,
+    step: tbt.Step,
+    general_settings: tbt.GeneralSettings,
+    microscope: tbt.Microscope,
+    slice_number: int,
+) -> Optional[alignment.AlignmentResult]:
+    """Run, log, and check the step's alignment. Return `None` when disabled.
+
+    The result is logged before `alignment.result_check` raises for a failed
+    run, so a failed run leaves a row in the step's `Alignment` dataset.
+    """
+
+    settings = step.alignment_settings
+    if not settings.enabled:
+        return None
+
+    image_settings = factory.operation_image_settings(step.operation_settings)
+    beam = image_settings.beam
+
+    def beam_shift_read():
+        point = img.read_beam_shift(beam=beam, microscope=microscope)
+        return (point.x, point.y)
+
+    def beam_shift_write(x_m, y_m):
+        img.set_beam_shift(
+            beam=beam, microscope=microscope, shift=tbt.Point(x=x_m, y=y_m)
+        )
+
+    result = alignment.run(
+        settings=settings,
+        image_acquire=lambda iteration: alignment_image_acquire(
+            step=step,
+            general_settings=general_settings,
+            slice_number=slice_number,
+            iteration=iteration,
+        ),
+        beam_shift_read=beam_shift_read,
+        beam_shift_write=beam_shift_write,
+        pixel_size_m=alignment.pixel_size_compute(
+            hfw_mm=beam.settings.hfw_mm,
+            width_px=image_settings.scan.resolution.width,
+        ),
+        slice_number=slice_number,
+    )
+    log.alignment(
+        step_number=step.number,
+        step_name=step.name,
+        slice_number=slice_number,
+        log_filepath=general_settings.log_filepath,
+        result=result,
+    )
+    return alignment.result_check(
+        result=result, step_name=step.name, slice_number=slice_number
+    )
+
+
+def alignment_image_keep(
+    *,
+    step: tbt.Step,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+    alignment_result: alignment.AlignmentResult,
+) -> Path:
+    """Copy the last alignment image to the step's own image name and return it.
+
+    A FIB step uses that image as its ion image. The copy lands in
+    `<exp_dir>/<step name>/<slice>.tif`, the name `image_operation` gives an
+    ordinary image, in a folder separate from the alignment iterations.
+    """
+
+    destination = Path(general_settings.exp_dir).joinpath(
+        step.name, f"{slice_number:04}.tif"
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(alignment_result.image_paths[-1], destination)
+    print(f"\tIon image for the step saved to {destination}")
+    return destination
+
+
+def pattern_offset_compute(
+    *,
+    step: tbt.Step,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+    alignment_result: Optional[alignment.AlignmentResult],
+) -> advance.PatternOffset:
+    """Return the FIB pattern-center offset for one slice, in microns.
+
+    The offset is the nominal beam-side advance (`advance.pattern_offset_um`)
+    plus the alignment residual (`alignment.pattern_shift_compute`, zero unless
+    `use_pattern_shift`). A pattern without an advance block (`selected_area`)
+    gets zero.
+    """
+
+    zero = advance.PatternOffset(dx_um=0.0, dy_um=0.0)
+    pattern_advance = step.operation_settings.pattern.advance
+    if pattern_advance is None:
+        return zero
+    nominal = advance.pattern_offset_um(
+        advance_split=advance.split(
+            slice_number=slice_number,
+            slice_thickness_um=general_settings.slice_thickness_um,
+            mode=general_settings.stage_update_mode,
+            interval_um=general_settings.stage_update_interval_um,
+        ),
+        slice_thickness_um=general_settings.slice_thickness_um,
+        pattern_advance=pattern_advance,
+    )
+    if alignment_result is None:
+        return nominal
+    return advance.pattern_offset_add(
+        nominal=nominal,
+        residual=alignment.pattern_shift_compute(
+            settings=step.alignment_settings, result=alignment_result
+        ),
+    )
+
+
 def perform_step(
     slice_number: int,
     step_number: int,
@@ -781,6 +953,44 @@ def perform_step(
         general_settings=general_settings,
     )
 
+    # alignment hook: a subroutine of the step, skipped with it by frequency
+    alignment_result = alignment_run(
+        step=operation,
+        general_settings=general_settings,
+        microscope=microscope,
+        slice_number=slice_number,
+    )
+
+    # FIB steps: the alignment image is the ion image, and the pattern center
+    # moves by the slice's advance plus the alignment residual before milling
+    if operation.type == tbt.StepType.FIB:
+        if alignment_result is not None:
+            alignment_image_keep(
+                step=operation,
+                general_settings=general_settings,
+                slice_number=slice_number,
+                alignment_result=alignment_result,
+            )
+        offset = pattern_offset_compute(
+            step=operation,
+            general_settings=general_settings,
+            slice_number=slice_number,
+            alignment_result=alignment_result,
+        )
+        fib_settings = operation.operation_settings
+        if offset.dx_um != 0.0 or offset.dy_um != 0.0:
+            before = fib_settings.pattern.geometry.center_um
+            fib_settings = fib.pattern_shift(
+                fib_settings=fib_settings, dx_um=offset.dx_um, dy_um=offset.dy_um
+            )
+            after = fib_settings.pattern.geometry.center_um
+            print(
+                f"\tFIB pattern center for slice {slice_number}: "
+                f"({before.x:.6g}, {before.y:.6g}) um -> "
+                f"({after.x:.6g}, {after.y:.6g}) um"
+            )
+            operation = operation._replace(operation_settings=fib_settings)
+
     # perform specific operation
     perform_operation(
         operation.operation_settings,
@@ -835,13 +1045,11 @@ def run_experiment_cli(
 
     experiment_settings = setup_experiment(yml_path=yml_path)
 
-    # Until the slice loop merges (Block 6), only the GUI runner advances FIB
-    # patterns and runs alignment for stage_update_mode 'never'.
-    mode = experiment_settings.general_settings.stage_update_mode
-    if mode != tbt.StageUpdateMode.EVERY_SLICE:
-        raise NotImplementedError(
-            f"The command line runs only stage_update_mode 'every_slice', but "
-            f"'{mode.value}' was provided. Run this file from the GUI."
+    num_steps = len(experiment_settings.step_sequence)
+    if start_step < 1 or start_step > num_steps:
+        raise ValueError(
+            f"start_step must satisfy 1 <= start_step <= {num_steps}, "
+            f"but {start_step} was provided."
         )
 
     # warn user of any EBSD/EDS lack of control
@@ -866,7 +1074,6 @@ def run_experiment_cli(
         log_filepath=experiment_settings.general_settings.log_filepath,
         yml_path=yml_path,
     )
-    num_steps = len(experiment_settings.step_sequence)
     print(
         f"\n\nBeginning serial sectioning experiment on slice {start_slice}, step {start_step} of {num_steps}.\n"
     )

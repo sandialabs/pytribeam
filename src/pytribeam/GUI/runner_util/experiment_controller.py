@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Callable, Optional, Dict, Any, Tuple, List
 
 import pytribeam.types as tbt
-from pytribeam import workflow_fib_ss
 from pytribeam import workflow, stage, insertable_devices, utilities, factory
 from pytribeam.GUI.common import AppConfig, StoppableThread
 from pytribeam.GUI.common.threading_utils import generate_escape_keypress
@@ -381,17 +380,7 @@ class ExperimentController:
             True if step succeeded, False if error occurred
         """
         try:
-            # Bridge until Block 6 merges the loops: config 1.3 selects the
-            # FIB-only path with stage_update_mode 'never'.
-            if (
-                experiment_settings.general_settings.stage_update_mode
-                == tbt.StageUpdateMode.NEVER
-            ):
-                workflow_fib_ss.perform_fibss_step(
-                    slice_number, step_index, experiment_settings
-                )
-            else:
-                workflow.perform_step(slice_number, step_index, experiment_settings)
+            workflow.perform_step(slice_number, step_index, experiment_settings)
             return True
         except KeyboardInterrupt:
             self._try_stop_stage(experiment_settings.microscope)

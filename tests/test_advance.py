@@ -229,6 +229,44 @@ def test_pattern_offset_slice_one_is_configured_center():
     assert o == (0.0, 0.0)
 
 
+def test_pattern_offset_add_sums_each_axis():
+    got = adv.pattern_offset_add(
+        nominal=adv.PatternOffset(dx_um=0.0, dy_um=0.10),
+        residual=adv.PatternOffset(dx_um=-0.03, dy_um=0.02),
+    )
+    assert got.dx_um == pytest.approx(-0.03, abs=TOL_UM)
+    assert got.dy_um == pytest.approx(0.12, abs=TOL_UM)
+
+
+def test_pattern_offset_add_is_keyword_only():
+    zero = adv.PatternOffset(0.0, 0.0)
+    with pytest.raises(TypeError):
+        adv.pattern_offset_add(zero, zero)
+
+
+@pytest.mark.parametrize("mode", [StageUpdateMode.NEVER, StageUpdateMode.INTERVAL])
+def test_mode_warning_names_the_laser_step_and_mode(mode):
+    text = adv.mode_warning_compose(mode=mode, step_name="cut", step_type="laser")
+    assert "'cut'" in text
+    assert f"'{mode.value}'" in text
+    assert "not proven" in text
+
+
+@pytest.mark.parametrize("step_type", ["image", "fib", "ebsd", "eds", "custom"])
+def test_mode_warning_is_silent_for_other_step_types(step_type):
+    got = adv.mode_warning_compose(
+        mode=StageUpdateMode.NEVER, step_name="s", step_type=step_type
+    )
+    assert got is None
+
+
+def test_mode_warning_is_silent_when_the_stage_follows():
+    got = adv.mode_warning_compose(
+        mode=StageUpdateMode.EVERY_SLICE, step_name="cut", step_type="laser"
+    )
+    assert got is None
+
+
 def test_pattern_offset_x_minus():
     o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.X, -1))
     assert o.dx_um == pytest.approx(-0.10, abs=TOL_UM)

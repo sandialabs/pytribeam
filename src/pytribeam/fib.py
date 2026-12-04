@@ -52,6 +52,8 @@ pattern = create_pattern(
   milling.
 - `mill_operation`: perform the complete milling operation for one step and
   slice.
+- `pattern_shift`: return FIB settings with a box pattern's center moved by an
+  offset in the patterning frame.
 
 ## Supported pattern geometries
 
@@ -100,6 +102,7 @@ __all__ = [
     "create_pattern",
     "image_processing",
     "mill_operation",
+    "pattern_shift",
 ]
 
 # Default python modules
@@ -505,8 +508,7 @@ def mill_operation(
     if fib_settings.pattern.type != tbt.FIBPatternType.SELECTED_AREA:
         input_image_path = None
     else:
-        input_image_path = Path.join(
-            general_settings.exp_dir,
+        input_image_path = Path(general_settings.exp_dir).joinpath(
             step.name,
             f"{slice_number:04}.tif",
         )
@@ -525,3 +527,42 @@ def mill_operation(
     microscope.patterning.run()
 
     return True
+
+
+def pattern_shift(
+    *,
+    fib_settings: tbt.FIBSettings,
+    dx_um: float,
+    dy_um: float,
+) -> tbt.FIBSettings:
+    """Return `fib_settings` with the pattern center moved by `(dx_um, dy_um)`.
+
+    The offset is in the patterning frame (origin at the field-of-view center,
+    +y up), in microns. The input is not changed.
+
+    ## Raises
+
+    - `NotImplementedError`: If the geometry is not a rectangle, regular
+      cross-section, or cleaning cross-section pattern.
+    """
+
+    pattern = fib_settings.pattern
+    geometry = pattern.geometry
+    if not isinstance(
+        geometry,
+        (
+            tbt.FIBRectanglePattern,
+            tbt.FIBRegularCrossSection,
+            tbt.FIBCleaningCrossSection,
+        ),
+    ):
+        raise NotImplementedError(
+            f"FIB pattern shifting is not implemented for geometry type "
+            f"{type(geometry)}."
+        )
+    center = tbt.Point(
+        x=geometry.center_um.x + dx_um,
+        y=geometry.center_um.y + dy_um,
+    )
+    shifted_pattern = pattern._replace(geometry=geometry._replace(center_um=center))
+    return fib_settings._replace(pattern=shifted_pattern)

@@ -35,6 +35,8 @@ __all__ = [
     "split",
     "stage_slice_number",
     "pattern_offset_um",
+    "pattern_offset_add",
+    "mode_warning_compose",
     "wd_change_per_advance",
     "stage_update_parse",
     "pattern_advance_parse",
@@ -241,6 +243,39 @@ def pattern_offset_um(
     if pattern_advance.axis is PatternAxis.X:
         return PatternOffset(dx_um=distance_um, dy_um=0.0)
     return PatternOffset(dx_um=0.0, dy_um=distance_um)
+
+
+def pattern_offset_add(
+    *, nominal: PatternOffset, residual: PatternOffset
+) -> PatternOffset:
+    """Return the nominal slice offset plus the alignment residual shift.
+
+    Both are in the patterning frame, in microns. Neither input changes.
+    """
+
+    return PatternOffset(
+        dx_um=nominal.dx_um + residual.dx_um,
+        dy_um=nominal.dy_um + residual.dy_um,
+    )
+
+
+def mode_warning_compose(
+    *, mode: StageUpdateMode, step_name: str, step_type: str
+) -> Optional[str]:
+    """Return the pre-flight warning for a step type and mode, or ``None``.
+
+    Only laser steps warn, and only when the stage does not follow the advance.
+    Laser thin slicing is unproven (user, 2026-12-03). EBSD and EDS steps run
+    without a warning: the first FIB-only experiments used EBSD.
+    """
+
+    if mode is StageUpdateMode.EVERY_SLICE or step_type != "laser":
+        return None
+    return (
+        f"Step '{step_name}' is a laser step with stage_update_mode "
+        f"'{mode.value}'. Laser thin slicing is not proven, and the laser "
+        "pattern does not yet track the receding cut face."
+    )
 
 
 def _thickness_check(*, slice_thickness_um: float) -> None:

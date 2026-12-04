@@ -47,6 +47,7 @@ The starting position of the step on the first slice, taken in Thermo Fisher Sci
 ## Optional hooks (version `1.3`)
 
 A step can run two optional hooks before its operation.
+The hooks are subroutines of the step. A step that **frequency** skips on a slice skips its hooks too, the same way it skips its auto contrast and brightness.
 Within a step, the order is fixed:
 
 1. Retract insertable devices.
@@ -74,11 +75,13 @@ It repeats until the residual is within **max_pixel_shift** or **max_iterations*
 Beam shift persists from slice to slice, so each slice starts from the previous slice's correction.
 
 The hook saves every alignment image to `<exp_dir>/<step name>_alignment/<slice>_<iteration>.tif`, for example `0007_02.tif`.
-For a **fib** step, the last alignment image is the slice's ion image. The step does not take a second ion image, to avoid an extra ion dose.
+These files are an audit trail. Ignore the folder unless a problem appears.
+For a **fib** step, the last alignment image is the slice's ion image. The step does not take a second ion image, to avoid an extra ion dose. The hook copies that image to `<exp_dir>/<step name>/<slice>.tif`, the name an ordinary ion image gets, so the step's own folder looks the same with or without alignment.
 For an **image**, **ebsd**, or **eds** step, the operation takes its own image after alignment, as usual.
 
 The experiment stops with an error when a match score falls below **match_threshold**, when the residual has not converged after **max_iterations**, or when a limit below is exceeded.
-If the residual is still above **max_pixel_shift** in the last round, that round applies its correction before the experiment stops. The hook does not check that correction with another image.
+Before it stops, the hook restores the beam shift to the value it read at the start of the run, and prints a line saying so. That value is the last good one: the previous slice converged there, or you set it. A run that ends this way leaves no correction from its own rounds on the beam.
+The last round of a run that does not converge applies no correction, because the hook cannot check it with another image.
 
 Every run appends one row to the step's `Alignment` dataset in the h5 log, before an error stops the experiment, so a failed run leaves a record. The row holds the slice, the number of images taken, the status (`converged`, `measured`, `not_converged`, `low_score`, or `beam_shift_limit`), the last match score, the last residual in pixels (x, y) and its magnitude in microns, and the beam shift after the last correction in microns (x, y).
 
