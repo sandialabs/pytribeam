@@ -34,13 +34,13 @@ _COLORS = {
     "white": Fore.WHITE,
 }
 
+
 def _color_text(text: str, color: str) -> str:
     """Color the text given using colorama for printing."""
     ansi_color = _COLORS.get(color.lower())
     if ansi_color is None:
         raise ValueError(f"Invalid color: '{color}'. Expected one of {list(_COLORS)}")
     return f"{ansi_color}{text}{Fore.RESET}"
-    
 
 
 class Spinner:
@@ -176,7 +176,11 @@ class Spinner:
             s = new_status[: i + 1] + self._current_status[i + 1 :]
 
             # capitalize the current character to make it more visually interesting
-            s = _color_text(s[:i], "yellow") + _color_text(s[i].upper(), "green") + _color_text(s[i + 1 :], "blue")
+            s = (
+                _color_text(s[:i], "yellow")
+                + _color_text(s[i].upper(), "green")
+                + _color_text(s[i + 1 :], "blue")
+            )
 
             sys.stdout.write(f"\r{self.message}... {s}")
             sys.stdout.flush()
@@ -186,7 +190,9 @@ class Spinner:
         extra_chars = len(self._current_status) - len(new_status)
         if extra_chars > 0:
             if not new_status:
-                sys.stdout.write(f"\r{self.message}... {_color_text(self._current_status, 'yellow')}")
+                sys.stdout.write(
+                    f"\r{self.message}... {_color_text(self._current_status, 'yellow')}"
+                )
                 sys.stdout.flush()
 
             for _ in range(extra_chars):
@@ -196,7 +202,9 @@ class Spinner:
                     return
 
         self._current_status = new_status
-        sys.stdout.write(f"\r{self.message}... {_color_text(self._current_status, 'yellow')}")
+        sys.stdout.write(
+            f"\r{self.message}... {_color_text(self._current_status, 'yellow')}"
+        )
         sys.stdout.flush()
 
     def _spin(self) -> None:

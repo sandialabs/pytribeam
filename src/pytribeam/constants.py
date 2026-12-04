@@ -221,7 +221,7 @@ class Constants(NamedTuple):
     # External OEM constants
     oxford_aztec_default_port = 22201  # AZtec plugin service TCP port
     edax_ipapi_default_port = 8301  # EDAX IPAPI service TCP port
-    bruker_esprit_default_port = 5328 # Bruker Esprit service TCP port
+    bruker_esprit_default_port = 5328  # Bruker Esprit service TCP port
     # Bruker EBSD camera: positions within this of a configured one count as there
     bruker_ebsd_position_tolerance_mm = 0.10
     bruker_max_eds_detectors = 4  # the ESPRIT spectrometer reports up to four
