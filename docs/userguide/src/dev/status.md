@@ -15,11 +15,12 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 | 1 | Guide: YAML 1.3 spec, example file, sign conventions | done, committed (04abeaf) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
 | 2 | `advance.py`: stage/beam split, pattern offset, WD factor $k$ | done, committed (672809e) | 78 detached in `tests/test_advance.py`; 8 of 8 mutations caught | n/a (pure) | n/a (pure) |
 | 3 | types + factory for YAML 1.3; stage moves follow `stage_update_mode` | done, committed (9717456) | 180 detached (`test_advance`, `test_autofocus`, `test_alignment`); 17 simulated in `test_factory.py`, 3 in `test_stage.py`, 1 GUI test; 9 of 9 mutations caught | 739 of 739 pass (737 in the full run, plus the 2 fixed tests re-run: 7 of 7 matched pass) | not run |
-| 4 | `autofocus.run`, `sobel_bounded` routine, h5 `Autofocus` log, `previous_plus_advance`; delete `auto_functions.py` | done, not committed | 64 detached in `test_autofocus.py` (29 new for the routine); 4 simulated (2 `TestAutofocusApply`, 2 `TestAutofocusLog`); 11 of 11 mutations caught | 773 passed, 36 skipped (before the import move; re-run pending) | not run |
-| 5 | Alignment control loop in `alignment.py`, h5 logging | not started | | | |
+| 4 | `autofocus.run`, `sobel_bounded` routine, h5 `Autofocus` log, `previous_plus_advance`; delete `auto_functions.py` | done, committed (c9dc1e4) | 64 detached in `test_autofocus.py` (29 new for the routine); 4 simulated (2 `TestAutofocusApply`, 2 `TestAutofocusLog`); 11 of 11 mutations caught | 773 passed, 36 skipped (full suite, 2026-12-03) | not run |
+| 5 | Alignment control loop in `alignment.py`, h5 `Alignment` log; `workflow_fib_ss.py` calls it | done, not committed | 39 new detached in `test_alignment.py` (27 → 66); 1 simulated (`TestAlignmentLog`); 17 of 17 mutations of `alignment.py` caught; the `workflow_fib_ss.py` wiring has no mutation test | 813 passed, 36 skipped; `test_alignment`, `test_log`, `test_image`: 100 passed, 2 skipped (2026-12-03) | not run |
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
+| 7 | GUI configurator entries for the 1.3 keys (stage update, alignment, autofocus, pattern advance), in the repo's current parsing style | not started | | | |
 
-Test count in the sandbox: 233 pass. That is 118 `test_advance.py`, 64 `test_autofocus.py`, 27 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
+Test count in the sandbox: 272 pass (`-m detached`). That is 118 `test_advance.py`, 64 `test_autofocus.py`, 66 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
 The other 23 test files fail to collect here, because the sandbox has no AutoScript.
 With a throwaway AutoScript stub (see `AGENTS.md`), `tests/gui/test_gui_experiment_controller.py` passes 64 of 64, and `test_factory.py` and `test_stage.py` collect 39 and 19 tests. The stub does not stand in for the simulator.
 The simulated tier first ran on Block 3 (offline machine, Python 3.8.12, 2026-12-03): 737 passed, 2 failed, 35 skipped (hardware only), 774 collected.
@@ -61,7 +62,7 @@ Baseline claims carried from the code, not re-measured:
     5. Autofocus never changes the FIB `mill` beam working distance. (User: milling focus should likely never change.) *(The warning is replaced by the error in decision 17.)*
     6. `mill.pattern.advance` is required for `never` and `interval`. A `selected_area` pattern is rejected in those modes, because its image processing places the pattern dynamically. (Accepted.)
     7. `stage_update_interval_um` must be a whole multiple of `slice_thickness_um`. (Accepted.)
-    8. Defaults come from the minimum working example. `alignment.TemplateMatchSettings` (default 0.8) moves to 0.85 in Block 5. (Accepted.)
+    8. Defaults come from the minimum working example. `alignment.TemplateMatchSettings.match_threshold` moved from 0.8 to 0.85 in Block 5. (Accepted.)
     9. `sobel_bounded` shifts its window once on a boundary hit, then re-checks. (Accepted: intended behavior, not the current code.)
 13. **`max_beam_shift_um: null` means the beam's physical limit, read from the microscope.** A larger value is a validation error. (User, 2026-12-03.)
 14. **The autofocus WD guess follows the expected cut-face position.** `wd_guess` is `nominal_plus_advance` (default) or `previous_plus_advance`. The new key `wd_change_per_advance` (default 1.0) holds the geometry factor that the minimum working example hard-coded. `resolution` became `resolution_width_px`. (User, 2026-12-03.)
@@ -87,6 +88,11 @@ Baseline claims carried from the code, not re-measured:
 26. **Autofocus results go to the h5 log in Block 4, not Block 5.** Each run appends a row to `<step>/Autofocus` (guess, search result, WD used, $B_n$, both scores, evaluations, window shifts, on-boundary flag). `previous_plus_advance` reads the last row of an earlier slice, so it survives a GUI restart. (User chose the log over in-memory state, 2026-12-03.)
 27. **Autofocus routine fixes in Block 4** (see the table on the design page): the guess uses $B_n$ (slice 1 at the configured WD, not one $t$ beyond it); the boundary margin is 5% of the window width; the window shifts at most once, then warns. The guess-versus-result comparison and the 0.75 shift fraction are unchanged. Unused code in `auto_functions.py` (background, prominence, FFT metrics, plot) was not ported. (Agent, Block 4.)
 28. **The built-in AutoScript autofocus is a candidate second method.** `microscope.auto_functions.run_auto_focus(RunAutoFocusSettings(...))`, with `Standard` and `Volumescope` variants. It registers as a new `method` with its own keys. Not built. (User, 2026-12-03.)
+29. **The alignment loop lives in `alignment.run`** and takes callables (`image_acquire`, `beam_shift_read`, `beam_shift_write`), so detached tests fake the microscope. Measurement outcomes never raise from `run`. The caller logs the result to `<step>/Alignment`, then `alignment.result_check` raises. A failed run therefore leaves a log row. Statuses: `CONVERGED`, `MEASURED` (`use_beam_shift` false), `NOT_CONVERGED`, `LOW_SCORE`, `BEAM_SHIFT_LIMIT`. (Agent, Block 5.)
+30. **`max_beam_shift_um` is a per-axis limit,** matching the guide ("on either axis"). A correction that exceeds it on x or y returns `BEAM_SHIFT_LIMIT` and writes nothing. (Agent, Block 5.)
+31. **`max_residual_for_pattern_shift_um` is now enforced.** It applies only with `use_pattern_shift`. The parser accepted it before, and no code read it. (Agent, Block 5.)
+32. **The last round still applies its correction without verifying it.** After `max_iterations` rounds the loop returns `NOT_CONVERGED`, but the final beam shift was written. The minimum working example did the same. Kept and documented. See open question 10. (Agent, Block 5.)
+33. **Block 5 removed duplicate and dead code** from `workflow_fib_ss.py` (1195 → 516 lines) and `image.apply_beam_shift_delta`. `workflow_fib_ss.py` stays a bridge until Block 6. (Agent, Block 5.)
 
 ## Open questions
 
@@ -102,12 +108,15 @@ Baseline claims carried from the code, not re-measured:
 7. Should `offset_slices` stay, or does the YAML pattern center cover it?
 8. Does `factory.beam_shift_limit_um` read about 50 µm (electron) and 25 µm (ion) on the microscope? The unit (meters) and the simulator value (±1 m) are confirmed. On the simulator, `max_beam_shift_um: null` sets no practical limit.
 9. Does Block 4's `sobel_bounded` match the minimum working example on the microscope? Compare the WD found and the time per run. Expected changes: slice 1 guesses $t$ lower (off-by-one fix), and a peak within 20 µm of a bound now shifts the window (it shifted only within about 0.8 µm before). The run time is computed from the code at about 42 s for 15 evaluations; it has not been measured.
+10. Should the last alignment round skip its correction when it cannot verify it? Today it writes the beam shift, then reports `NOT_CONVERGED` and stops the run (decision 32).
 
 ## Path forward
 
-1. The user runs the simulated tier for Block 4 and commits it.
-2. Blocks 5 and 6, one at a time, each ending with tests and a proposed commit. Then a hardware autofocus run (open question 9).
+1. The user commits Block 5 (simulated tier passed).
+2. Block 6, then a hardware alignment and autofocus run, each ending with tests and a proposed commit. Then a hardware autofocus run (open question 9).
 3. After Block 6: a hardware session to check open questions 3 and 5.
+4. Block 7: GUI entries for the 1.3 keys.
+5. Before Block 6 ends, write the hardware check list: which tests and scripts to run on the microscope before a full experiment. The user asked for it (2026-12-03). The `hardware` tier of the suite is the starting point; the list also needs the open questions 3, 5, 8, and 9 as checks.
 
 ## Pre-1.0 cleanup (release blockers, not started)
 
@@ -130,6 +139,7 @@ Before the 1.0 release:
 8. Retire the `SectioningAxis` values `X+`, `X-`, `Y+`, `Y-` or implement them. Today `stage.target_position` raises for all four.
 9. *Done in Block 4:* `alignment.py` imports `matplotlib.pyplot` at the top of the module (`AGENTS.md` style rule 9).
 10. *Done in Block 4:* `pyproject.toml` declares `scipy` (used by `autofocus.py`) and `matplotlib` (used by `alignment.py`). Before this, `scipy` came only through `scikit-image`, and `matplotlib` was absent from `uv.lock`; the microscope had it from the AutoScript environment.
+11. Revisit module docstrings. Several list every function, which duplicates the API pages that `pdoc` builds from `__all__` and the function docstrings. PEP 257 does recommend a summary list for modules, but the tool-generated reference makes it redundant and it drifts. Plan: one-paragraph purpose, the conventions the module owns (for example sign conventions), and no function inventory. (User note, 2026-12-03.)
 
 How to stage this cleanup is still open. It needs its own discussion.
 
@@ -178,4 +188,11 @@ How to stage this cleanup is still open. It needs its own discussion.
 - Block 4 review: the user asked for module-level imports. `autofocus.py` had imported `numpy` and `scipy` inside functions, and the tests used function-level imports and `pytest.importorskip`. All imports now sit at the top of each module, and `AGENTS.md` gained style rule 9.
   Simulated tier on Block 4, before this change (offline machine, 2026-12-03): the three changed test files gave 97 passed, 2 skipped; the full suite gave 773 passed, 36 skipped. The import move changes no behavior; the re-run is pending.
   Also moved `import matplotlib.pyplot` in `alignment.py` to the top, and declared `scipy` and `matplotlib` in `pyproject.toml`. The user regenerates `uv.lock` with `uv lock`; the sandbox has no `uv`.
-
+- Block 5: added the alignment loop to `alignment.py` (`run`, `result_check`, `pattern_shift_compute`, `beam_shift_compute`, `beam_shift_within`, `pixel_size_compute`, `baseline_measure`, `AlignmentResult`, `AlignmentStatus`), `log.alignment`, and the `Alignment` dataset dtype in `constants.py`.
+  Rewired `workflow_fib_ss.perform_step_alignment`: `alignment.run`, then `log.alignment`, then `alignment.result_check`.
+  Tests: 39 new detached tests in `test_alignment.py`, using a fake scope with the verified physics (content moves by $d_x = \text{drift}_x + g\,b_x/p$ and $d_y = \text{drift}_y - g\,b_y/p$). They check the code against that physics, not the microscope. Template matching on a synthetic 300×300 scene recovers shifts within 0.15 px (largest error measured: 0.035 px over 5 fractional shifts). 1 simulated test in `test_log.py`.
+  Mutations: 17 in `alignment.py` (sign flips, magnitude versus per-axis limit, score check, measure-only, limit check, `result_check`, residual limit, pattern-shift gate, pixel size, never converges, last-round write, baseline check, start shift). Each failed at least 1 test.
+  Two defects in my own work: a float tolerance I added to `beam_shift_within` could not be tested, so I removed it and compare in µm; the log test failed on bytes from h5py 3 vlen strings, so it decodes them.
+  Not covered: the simulator (log test), the microscope (convergence, pattern-shift sign), the `workflow_fib_ss.py` wiring (stub import check only).
+  Stub run: one error at `tests/conftest.py:96` (`Microscope` has no `connect`). HEAD gives the same error, so it comes from the stub.
+  Simulated tier on Block 5 (offline machine, 2026-12-03): `test_alignment`, `test_log`, `test_image` gave 100 passed, 2 skipped; the full suite gave 813 passed, 36 skipped. Before Block 5 it was 773 passed, 36 skipped (+40: 39 detached, 1 simulated). Block 4 and Block 5 import changes are covered by this run.

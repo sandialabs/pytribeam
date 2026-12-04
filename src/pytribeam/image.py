@@ -839,19 +839,6 @@ def set_beam_shift(
         )
 
 
-def apply_beam_shift_delta(
-    beam: tbt.Beam,
-    microscope: tbt.Microscope,
-    delta,  # TODO get the right type ShiftDistanceM
-) -> bool:
-    """offset the found shift from template matching"""
-    selected_beam = ut.beam_type(beam, microscope)
-    current_shift = read_beam_shift(beam=beam, microscope=microscope)
-    new_shift = tbt.Point(x=current_shift.x - delta.dx, y=current_shift.y + delta.dy)
-    set_beam_shift(beam=beam, microscope=microscope, shift=new_shift)
-    return True
-
-
 def beam_ready(
     beam: tbt.Beam,
     microscope: tbt.Microscope,

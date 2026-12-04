@@ -9,6 +9,12 @@ import numpy as np
 import yaml
 
 # Local
+from pytribeam.alignment import (
+    AlignmentResult,
+    AlignmentStatus,
+    ShiftDistanceM,
+    ShiftPx,
+)
 from pytribeam.autofocus import AutofocusMethod, AutofocusResult
 import pytribeam.log as log
 import pytribeam.types as tbt
@@ -246,3 +252,54 @@ class TestAutofocusLog:
         assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []
         log.create_file(path=path)
         assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []
+
+
+class TestAlignmentLog:
+    """log.alignment (no microscope needed)."""
+
+    @staticmethod
+    def _result(status=AlignmentStatus.CONVERGED):
+        return AlignmentResult(
+            status=status,
+            iterations=2,
+            final_shift_px=ShiftPx(dx=0.25, dy=-0.5),
+            final_shift_m=ShiftDistanceM(dx=0.3e-6, dy=-0.4e-6),
+            final_score=0.97,
+            image_paths=(),
+            scores=(0.97, 0.98),
+            shifts_px=(),
+            beam_shift_start_m=(0.0, 0.0),
+            beam_shift_end_m=(-6.0e-6, 4.0e-6),
+        )
+
+    @pytest.mark.simulated
+    def test_rows_hold_status_residual_and_beam_shift(self, temp_dir):
+        path = temp_dir.joinpath("al_log.h5")
+        log.create_file(path=path)
+        for slice_number, status in (
+            (1, AlignmentStatus.CONVERGED),
+            (2, AlignmentStatus.LOW_SCORE),
+        ):
+            log.alignment(
+                step_number=4,
+                step_name="fib",
+                slice_number=slice_number,
+                log_filepath=path,
+                result=self._result(status),
+            )
+        with h5py.File(path, "r") as file:
+            dataset = file[f"04_fib/{Constants.alignment_dataset_name}"]
+            data = dataset[()]
+            units = dataset.attrs["Units"]
+        assert list(data["Slice"]) == [1, 2]
+        # h5py 3 returns variable-length strings in compound rows as bytes.
+        statuses = [v.decode() if isinstance(v, bytes) else v for v in data["Status"]]
+        assert statuses == ["converged", "low_score"]
+        assert data["Iterations"][0] == 2
+        assert data["Score"][0] == pytest.approx(0.97)
+        assert data["Residual X"][0] == pytest.approx(0.25)
+        assert data["Residual Y"][0] == pytest.approx(-0.5)
+        assert data["Residual"][0] == pytest.approx(0.5)  # hypot(0.3, 0.4) um
+        assert data["Beam Shift X"][0] == pytest.approx(-6.0)
+        assert data["Beam Shift Y"][0] == pytest.approx(4.0)
+        assert b"Beam Shift [um]" in units

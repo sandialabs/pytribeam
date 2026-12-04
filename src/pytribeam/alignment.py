@@ -1,17 +1,20 @@
 #!/usr/bin/python3
-"""Template-matching helpers for FIB-only serial sectioning alignment.
+"""Template-matching alignment for thin FIB serial sectioning.
 
-This module intentionally contains image-registration logic, not microscope
-workflow logic. The FIB serial-sectioning workflow should ask this module:
+This module holds the image-registration logic and the correction loop. It
+answers:
 
     "Where did my saved fiducial patch appear in the current image?"
 
-and then the workflow decides what to do with that measured offset:
+and then runs the acquire-match-correct loop (:func:`run`) that cancels the
+measured offset with beam shift. The loop reaches the microscope only through
+three callables (acquire an image, read the beam shift, write the beam shift),
+so detached tests drive it with a fake. The workflow decides what else to do
+with the result:
 
-- apply beam/image shift;
-- shift the FIB milling pattern;
-- move the physical stage;
-- fail if the match is poor or the shift is too large.
+- shift the FIB milling pattern by the final residual
+  (:func:`pattern_shift_compute`);
+- log the result and stop the experiment on failure (:func:`result_check`).
 
 The implementation uses scikit-image's ``match_template`` for normalized
 template matching. For subpixel localization, the integer-pixel correlation
@@ -32,11 +35,34 @@ matching patch in ``input_image``. For alignment control, this module also
 provides :func:`relative_shift_px` and :func:`measure_template_offset` to compare
 the current match to a baseline/reference match.
 
+Sign conventions (stated once here; the guide repeats them on the Reference
+Frame page, "Alignment sign conventions"):
+
+- Match position: the upper-left corner of the matched patch, in pixels.
+- Measured shift: match position in the current image minus match position in
+  the reference image, in pixels, image axes (+X right, +Y down).
+- Measured shift in length: the pixel shift times the pixel size, meters.
+- Beam-shift correction (:func:`beam_shift_compute`): for a measured shift
+  ``(dx, dy)`` the new beam shift is ``(x - dx, y + dy)``. This converged in
+  2 to 3 iterations on the microscope in the first FIB-only experiments.
+- Residual pattern shift (:func:`pattern_shift_compute`): a final residual
+  ``(dx, dy)`` moves the pattern center by ``(+dx, -dy)`` in the patterning
+  frame (+y up). UNVERIFIED on hardware (status page, open question 5).
+
 Python compatibility: Python 3.8. No new dependencies beyond packages already
 used in the project.
 """
 
 __all__ = [
+    "AlignmentStatus",
+    "AlignmentResult",
+    "pixel_size_compute",
+    "beam_shift_compute",
+    "beam_shift_within",
+    "baseline_measure",
+    "pattern_shift_compute",
+    "run",
+    "result_check",
     "ShiftPx",
     "ShiftDistanceM",
     "TemplateMatchSettings",
@@ -58,14 +84,18 @@ __all__ = [
 ]
 
 import csv
+import math
 import re
+from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image, ImageDraw
 from skimage.feature import match_template
+
+from pytribeam.advance import PatternOffset
 
 # This module must not import pytribeam.constants or pytribeam.types: both pull
 # in AutoScript, and detached tests import this module without it.
@@ -139,7 +169,7 @@ class TemplateMatchSettings(NamedTuple):
 
     reference_patch_path: Path
     reference_image_path: Optional[Path] = None
-    match_threshold: float = 0.8
+    match_threshold: float = 0.85
     max_pixel_shift: float = 2.0
     max_iterations: int = 3
     debug_dir: Optional[Path] = None
@@ -1226,3 +1256,291 @@ def _path_existing(*, value, name: str) -> Path:
     if not path.is_file():
         raise ValueError(f"{name} does not exist: {path}")
     return path
+
+
+# --- Alignment loop (config_file_version 1.3) ---------------------------------
+
+_UM_TO_M = 1.0e-6
+_MM_TO_M = 1.0e-3
+
+
+class AlignmentStatus(Enum):
+    """How one alignment run ended."""
+
+    CONVERGED = "converged"  # residual within max_pixel_shift
+    MEASURED = "measured"  # use_beam_shift false: one image, no correction
+    NOT_CONVERGED = "not_converged"  # max_iterations reached
+    LOW_SCORE = "low_score"  # a match scored below match_threshold
+    BEAM_SHIFT_LIMIT = "beam_shift_limit"  # next correction exceeds the limit
+
+
+class AlignmentResult(NamedTuple):
+    """The outcome of one alignment run.
+
+    ``final_shift_px`` and ``final_shift_m`` are the last measured residual,
+    current minus reference, in image axes. ``iterations`` counts the images
+    taken. ``beam_shift_start_m`` and ``beam_shift_end_m`` are ``(x, y)`` in
+    meters before the first and after the last correction. ``detail`` explains
+    a failed status and is empty otherwise.
+    """
+
+    status: AlignmentStatus
+    iterations: int
+    final_shift_px: ShiftPx
+    final_shift_m: ShiftDistanceM
+    final_score: float
+    image_paths: Tuple[Path, ...]
+    scores: Tuple[float, ...]
+    shifts_px: Tuple[ShiftPx, ...]
+    beam_shift_start_m: Tuple[float, float]
+    beam_shift_end_m: Tuple[float, float]
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """True when the run converged, or measured without correcting."""
+
+        return self.status in (AlignmentStatus.CONVERGED, AlignmentStatus.MEASURED)
+
+
+def pixel_size_compute(*, hfw_mm: float, width_px: int) -> float:
+    """Return the pixel size in meters: ``hfw_mm`` over ``width_px``.
+
+    Assumes square pixels and a full-frame scan, as the first FIB-only
+    experiments did. A reduced-area scan or non-square pixels needs a full
+    image calibration instead.
+    """
+
+    if hfw_mm <= 0 or width_px <= 0:
+        raise ValueError(
+            f"hfw_mm and width_px must be positive, but {hfw_mm} and {width_px} "
+            "were provided."
+        )
+    return hfw_mm * _MM_TO_M / float(width_px)
+
+
+def beam_shift_compute(
+    *, current_m: Tuple[float, float], shift_m: ShiftDistanceM
+) -> Tuple[float, float]:
+    """Return the beam shift ``(x, y)`` in meters that cancels ``shift_m``.
+
+    Sign convention: for a measured shift ``(dx, dy)`` (image axes, +Y down),
+    the new beam shift is ``(x - dx, y + dy)``. The Y sign differs because
+    image +Y points down and beam-shift +Y points up.
+    """
+
+    current_x_m, current_y_m = current_m
+    return (current_x_m - shift_m.dx, current_y_m + shift_m.dy)
+
+
+def beam_shift_within(*, shift_m: Tuple[float, float], limit_um: float) -> bool:
+    """Return True when both beam-shift axes are within ``limit_um``.
+
+    The limit applies to each axis separately, as the guide states ("on either
+    axis") and as the microscope's ``beam_shift.limits`` does. A value at the
+    limit passes. The comparison runs in micrometers, the unit of the limit
+    (``factory.beam_shift_limit_um`` converts meters to micrometers the same
+    way), so a shift equal to the microscope's limit compares equal.
+    """
+
+    largest_um = max(abs(shift_m[0]), abs(shift_m[1])) * _M_TO_UM
+    return largest_um <= limit_um
+
+
+def _template_settings(settings: AlignmentSettings) -> TemplateMatchSettings:
+    return TemplateMatchSettings(
+        reference_patch_path=settings.reference_patch_path,
+        reference_image_path=settings.reference_image_path,
+        match_threshold=settings.match_threshold,
+        max_pixel_shift=settings.max_pixel_shift,
+        max_iterations=settings.max_iterations,
+        debug_dir=settings.debug_dir,
+        save_debug_images=settings.save_debug_images,
+    )
+
+
+def baseline_measure(*, settings: AlignmentSettings) -> Tuple[ShiftPx, float]:
+    """Return the patch position and score in the reference image.
+
+    Raises ``ValueError`` when the reference image does not match the patch at
+    or above ``match_threshold``. The guide requires that.
+    """
+
+    position_px, score = template_match_subpixel(
+        input_image=settings.reference_image_path,
+        reference_patch=settings.reference_patch_path,
+    )
+    if score < settings.match_threshold:
+        raise ValueError(
+            f"The reference image {settings.reference_image_path} matches the "
+            f"patch {settings.reference_patch_path} with score {score:.4f}, below "
+            f"match_threshold {settings.match_threshold}. Crop the patch from "
+            "the reference image."
+        )
+    return position_px, score
+
+
+def run(
+    *,
+    settings: AlignmentSettings,
+    image_acquire: Callable[[int], Path],
+    beam_shift_read: Callable[[], Tuple[float, float]],
+    beam_shift_write: Callable[[float, float], None],
+    pixel_size_m: float,
+    slice_number: int,
+) -> AlignmentResult:
+    """Run the acquire-match-correct loop for one step on one slice.
+
+    ``image_acquire(iteration)`` takes an image (iteration counts from 1) and
+    returns its saved path. ``beam_shift_read()`` returns the beam shift
+    ``(x, y)`` in meters. ``beam_shift_write(x, y)`` sets it, also in meters.
+
+    Each round: take an image, match the patch, and compare with the baseline
+    from the reference image. Then:
+
+    - a score below ``match_threshold`` ends the run as ``LOW_SCORE``;
+    - with ``use_beam_shift`` false, the run ends as ``MEASURED`` after one
+      image, with no correction;
+    - a residual within ``max_pixel_shift`` pixels ends it as ``CONVERGED``;
+    - otherwise the beam shift moves by :func:`beam_shift_compute`, unless the
+      new value exceeds ``max_beam_shift_um`` on either axis (``BEAM_SHIFT_LIMIT``,
+      nothing written).
+
+    After ``max_iterations`` rounds without convergence the status is
+    ``NOT_CONVERGED``. The last round still applies its correction, which the
+    run does not verify (the behavior of the first FIB-only experiments).
+
+    Measurement outcomes never raise, so the caller can log every result and
+    then call :func:`result_check`. Hardware errors from the callables
+    propagate.
+    """
+
+    if not settings.enabled:
+        raise ValueError("alignment.run called with alignment disabled.")
+
+    baseline_px, _ = baseline_measure(settings=settings)
+    template = _template_settings(settings)
+    start_m = tuple(beam_shift_read())
+    current_m = start_m
+    paths: List[Path] = []
+    scores: List[float] = []
+    shifts_px: List[ShiftPx] = []
+
+    def result(status, measurement, detail=""):
+        return AlignmentResult(
+            status=status,
+            iterations=len(paths),
+            final_shift_px=measurement.relative_shift_px,
+            final_shift_m=measurement.relative_shift_m,
+            final_score=measurement.score,
+            image_paths=tuple(paths),
+            scores=tuple(scores),
+            shifts_px=tuple(shifts_px),
+            beam_shift_start_m=start_m,
+            beam_shift_end_m=current_m,
+            detail=detail,
+        )
+
+    measurement = None
+    for iteration in range(1, settings.max_iterations + 1):
+        image_path = image_acquire(iteration)
+        measurement = measure_template_offset(
+            input_image=image_path,
+            settings=template,
+            baseline_match_px=baseline_px,
+            px_res_m=pixel_size_m,
+            debug_name=f"slice_{slice_number:04}_iter_{iteration:02}.png",
+        )
+        paths.append(image_path)
+        scores.append(measurement.score)
+        shifts_px.append(measurement.relative_shift_px)
+        residual_px = math.hypot(
+            measurement.relative_shift_px.dx, measurement.relative_shift_px.dy
+        )
+        print(
+            f"\n\tAlignment round {iteration} of {settings.max_iterations}.",
+            f"\n\t\tTemplate match score: {measurement.score:.4f}",
+            f"\n\t\tShift (current - reference): ({measurement.relative_shift_px.dx:.3f}, "
+            f"{measurement.relative_shift_px.dy:.3f}) px",
+            f"\n\t\tShift magnitude: {residual_px:.3f} px, "
+            f"{measurement.relative_shift_m.magnitude_um:.4g} um",
+        )
+
+        if measurement.score < settings.match_threshold:
+            return result(
+                AlignmentStatus.LOW_SCORE,
+                measurement,
+                f"Template match score {measurement.score:.4f} in round {iteration} "
+                f"is below match_threshold {settings.match_threshold}.",
+            )
+        if not settings.use_beam_shift:
+            return result(AlignmentStatus.MEASURED, measurement)
+        if residual_px <= settings.max_pixel_shift:
+            return result(AlignmentStatus.CONVERGED, measurement)
+
+        new_m = beam_shift_compute(
+            current_m=current_m, shift_m=measurement.relative_shift_m
+        )
+        if settings.max_beam_shift_um is not None and not beam_shift_within(
+            shift_m=new_m, limit_um=settings.max_beam_shift_um
+        ):
+            return result(
+                AlignmentStatus.BEAM_SHIFT_LIMIT,
+                measurement,
+                f"The correction in round {iteration} needs a beam shift of "
+                f"({new_m[0] / _UM_TO_M:.4g}, {new_m[1] / _UM_TO_M:.4g}) um, which "
+                f"exceeds max_beam_shift_um {settings.max_beam_shift_um} on an axis.",
+            )
+        beam_shift_write(new_m[0], new_m[1])
+        current_m = new_m
+
+    return result(
+        AlignmentStatus.NOT_CONVERGED,
+        measurement,
+        f"The residual is {residual_px:.3f} px after {settings.max_iterations} "
+        f"rounds, above max_pixel_shift {settings.max_pixel_shift}.",
+    )
+
+
+def result_check(
+    *, result: AlignmentResult, step_name: str, slice_number: int
+) -> AlignmentResult:
+    """Raise ``ValueError`` unless the run converged or only measured.
+
+    Call it after logging the result, so a failed run still leaves a log row.
+    Returns ``result`` when it passes.
+    """
+
+    if not result.ok:
+        raise ValueError(
+            f"Alignment failed for step '{step_name}' on slice {slice_number} "
+            f"({result.status.value}): {result.detail}"
+        )
+    return result
+
+
+def pattern_shift_compute(
+    *, settings: AlignmentSettings, result: AlignmentResult
+) -> PatternOffset:
+    """Return the pattern-center shift in the patterning frame, in microns.
+
+    Zero unless ``use_pattern_shift`` is true. Sign convention: a final
+    residual ``(dx, dy)`` (image axes) moves the pattern center by
+    ``(+dx, -dy)``, because the patterning frame has +y up. UNVERIFIED on
+    hardware. Raises ``ValueError`` when the residual exceeds
+    ``max_residual_for_pattern_shift_um``.
+    """
+
+    if not settings.use_pattern_shift:
+        return PatternOffset(dx_um=0.0, dy_um=0.0)
+    limit_um = settings.max_residual_for_pattern_shift_um
+    residual_um = result.final_shift_m.magnitude_um
+    if limit_um is not None and residual_um > limit_um:
+        raise ValueError(
+            f"The final alignment residual is {residual_um:.4g} um, which exceeds "
+            f"max_residual_for_pattern_shift_um {limit_um}."
+        )
+    return PatternOffset(
+        dx_um=result.final_shift_m.dx * _M_TO_UM,
+        dy_um=-result.final_shift_m.dy * _M_TO_UM,
+    )

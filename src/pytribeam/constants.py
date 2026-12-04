@@ -92,6 +92,8 @@ class Constants(NamedTuple):
     - `position_dtype` (`np.dtype`): Data type for position dataset.
     - `laser_power_dtype` (`np.dtype`): Data type for laser power dataset.
     - `specimen_current_dtype` (`np.dtype`): Data type for specimen current dataset.
+    - `alignment_dataset_name` (`str`): Name of the dataset for alignment results.
+    - `alignment_dtype` (`np.dtype`): Data type for alignment dataset (residuals in px and um, beam shift in um).
     - `autofocus_dataset_name` (`str`): Name of the dataset for autofocus results.
     - `autofocus_dtype` (`np.dtype`): Data type for autofocus dataset (WD in mm, advance in um).
     - `beam_types` (`list of str`): Types of beams (electron/ion).
@@ -196,6 +198,22 @@ class Constants(NamedTuple):
         [
             ("Slice", "<u4"),
             ("CI", "<f8"),
+            ("Timestamp", h5py.special_dtype(vlen=str)),
+            ("UNIX time", "<u8"),
+        ]
+    )
+    alignment_dataset_name = "Alignment"
+    alignment_dtype = np.dtype(
+        [
+            ("Slice", "<u4"),
+            ("Iterations", "<u4"),
+            ("Status", h5py.special_dtype(vlen=str)),
+            ("Score", "<f8"),
+            ("Residual X", "<f8"),
+            ("Residual Y", "<f8"),
+            ("Residual", "<f8"),
+            ("Beam Shift X", "<f8"),
+            ("Beam Shift Y", "<f8"),
             ("Timestamp", h5py.special_dtype(vlen=str)),
             ("UNIX time", "<u8"),
         ]

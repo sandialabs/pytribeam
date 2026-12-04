@@ -184,6 +184,22 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
 
 ### `workflow_fib_ss.py`
 
+**Block 5 status:** the alignment items below are resolved.
+
+| Item | Block 5 |
+|---|---|
+| `FIBSSControlSettings` duplicates the alignment settings | Reduced to the three pattern-advance fields. `step.alignment_settings` is the only alignment record. |
+| `_get_optional_attr`, `_coalesce_none`, `step_alignment_policy`, `alignment_settings_for_step`, `control_settings_for_step` | Deleted. |
+| `move_stage_for_alignment_placeholder`, `stage_move_required`, `stage_move_from_image_shift_m`, the recenter branch | Deleted (decision 8). |
+| `apply_beam_shift_delta` in two places (this file and `image.py`) | Both deleted. `alignment.beam_shift_compute` makes the number once. |
+| `pattern_shift_allowed_for_step` never called, so `max_residual_for_pattern_shift_um` had no effect | Enforced in `alignment.pattern_shift_compute`. |
+| Beam-shift limit checked on the magnitude | Checked per axis, as the guide states and as `beam_shift.limits` is defined. |
+| `TypeError` fallback for an `image_operation` without `suffix` | Deleted. `image_operation` accepts `suffix`. |
+| `TemplateMatchSettings.match_threshold` default 0.8 | 0.85, the guide default (decision 12.8). |
+| Alignment results not logged | Logged to the `Alignment` dataset, before `result_check`. |
+| Last round applies a correction it never verifies | Kept (first FIB-only experiments did this). The guide says so. |
+| A FIB step with alignment disabled skips its ion image | Still open. Block 6. |
+
 - `FIBSSControlSettings` (line 87) duplicates `tbt.StepAlignmentSettings` (types.py:1168).
   `perform_fibss_step` copies one into the other on every step (line 1026).
 - Pattern advance `axis="y"`, `sign=1.0`, `offset_slices=0` exist only as `FIBSSControlSettings` defaults (lines 126-128).
@@ -280,7 +296,12 @@ The guide pages are now the specification for every key, default, and error:
   - `image.autofocus_apply(*, step, image_settings, general_settings, slice_number)` computes the guess, runs the method, logs the row with `log.autofocus`, and returns image settings with the new WD.
   - A second method, for example the built-in `microscope.auto_functions.run_auto_focus(RunAutoFocusSettings(...))`, adds one enum value, one settings record, one parser, and one `run`. The user named it as a candidate (2026-12-03). It is not built.
 - `alignment.py`: **Block 3** dropped its `constants` import, so it no longer pulls in AutoScript through `types`. Before Block 3, `AGENTS.md` called it AutoScript-free, and that was wrong.
-  It gained `AlignmentSettings` and `alignment.settings_parse(*, settings, exp_dir, step_name, step_is_fib)`. Block 5 adds the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
+  It gained `AlignmentSettings` and `alignment.settings_parse(*, settings, exp_dir, step_name, step_is_fib)`.
+  **Block 5** added the loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests fake them:
+  - `alignment.run(*, settings, image_acquire, beam_shift_read, beam_shift_write, pixel_size_m, slice_number) -> AlignmentResult`. `image_acquire(iteration) -> Path`; `beam_shift_read() -> (x_m, y_m)`; `beam_shift_write(x_m, y_m)`.
+  - `AlignmentResult.status` is an `AlignmentStatus`: `converged`, `measured` (`use_beam_shift: false`), `not_converged`, `low_score`, `beam_shift_limit`. Measurement outcomes never raise, so the caller logs the result and then calls `alignment.result_check(*, result, step_name, slice_number)`, which raises for the three failures. The reference image failing to match its own patch raises from `alignment.baseline_measure` before the loop.
+  - The sign helpers: `alignment.beam_shift_compute(*, current_m, shift_m)` ($(x - \Delta x,\; y + \Delta y)$), `alignment.pattern_shift_compute(*, settings, result)` ($(+\Delta x,\; -\Delta y)$, zero unless `use_pattern_shift`, raises above `max_residual_for_pattern_shift_um`), `alignment.beam_shift_within(*, shift_m, limit_um)` (per axis), `alignment.pixel_size_compute(*, hfw_mm, width_px)`.
+  - `log.alignment(*, step_number, step_name, slice_number, log_filepath, result)` appends to the step's `Alignment` dataset.
 - `workflow.py`: one `perform_step` with optional hooks in a fixed order:
   retract → stage move (mode-aware) → alignment → autofocus → operation.
   This is the order of the minimum working example: alignment images are taken with autofocus off, at the configured WD, and autofocus runs inside the step's own image.

@@ -44,7 +44,7 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 - `src/pytribeam/stage.py`: stage moves and per-slice target positions.
 - `src/pytribeam/image.py`, `fib.py`, `laser.py`, `insertable_devices.py`: hardware operations.
 - `src/pytribeam/advance.py`: the stage/beam split of each slice's advance and the FIB pattern offset (AutoScript-free).
-- `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, and shift conversion (AutoScript-free since Block 3).
+- `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, shift conversion, and the alignment loop `run` (AutoScript-free).
 - `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser, the `METHODS` registry, and the routines (`sobel_bounded`). AutoScript-free: it takes the microscope as an argument.
 - `src/pytribeam/workflow_fib_ss.py`: the FIB-only minimum working example (to be folded into `workflow.py`).
 - `src/pytribeam/log.py`: the HDF5 experiment log.

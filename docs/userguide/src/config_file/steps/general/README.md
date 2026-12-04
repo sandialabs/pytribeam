@@ -78,6 +78,9 @@ For a **fib** step, the last alignment image is the slice's ion image. The step 
 For an **image**, **ebsd**, or **eds** step, the operation takes its own image after alignment, as usual.
 
 The experiment stops with an error when a match score falls below **match_threshold**, when the residual has not converged after **max_iterations**, or when a limit below is exceeded.
+If the residual is still above **max_pixel_shift** in the last round, that round applies its correction before the experiment stops. The hook does not check that correction with another image.
+
+Every run appends one row to the step's `Alignment` dataset in the h5 log, before an error stops the experiment, so a failed run leaves a record. The row holds the slice, the number of images taken, the status (`converged`, `measured`, `not_converged`, `low_score`, or `beam_shift_limit`), the last match score, the last residual in pixels (x, y) and its magnitude in microns, and the beam shift after the last correction in microns (x, y).
 
 - **enabled** (*bool*): Whether to run alignment on this step. Default `false`.
 
@@ -91,12 +94,12 @@ The experiment stops with an error when a match score falls below **match_thresh
 
 - **max_iterations** (*int*): The maximum number of image-match-shift rounds per slice. Must be 1 or greater. Default `3`.
 
-- **max_beam_shift_um** (*float*): The largest beam shift allowed on either axis, in microns. Default `null`, which uses the physical beam-shift limit of the step's beam, read from the microscope at validation. A value larger than the physical limit is a validation error. Any correction that would exceed this limit stops the experiment.
+- **max_beam_shift_um** (*float*): The largest beam shift allowed on either axis, in microns. Default `null`, which uses the physical beam-shift limit of the step's beam, read from the microscope at validation. A value larger than the physical limit is a validation error. A correction whose new beam shift exceeds this limit on either axis is not applied, and the experiment stops.
 
   > [!WARNING]
   > The simulator reports a limit of ±1 m for both beams, so on the simulator `null` sets no practical limit. On the microscope the limit is about ±50 µm for the electron beam and ±25 µm for the ion beam (user report; see open question 8 on the [status page](../../../dev/status.md)).
 
-- **max_residual_for_pattern_shift_um** (*float*): The largest final residual, in microns, that a **fib** step may apply as a pattern shift. `null` means no limit. Default `null`.
+- **max_residual_for_pattern_shift_um** (*float*): The largest final residual, in microns, that a **fib** step may apply as a pattern shift. A larger residual stops the experiment before milling. `null` means no limit. Default `null`. The limit applies only when **use_pattern_shift** is `true`.
 
 - **use_beam_shift** (*bool*): Whether to correct the measured shift with beam shift. Default `true`. With `false`, the hook takes one image and measures the shift without correcting it.
 

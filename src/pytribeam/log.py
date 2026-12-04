@@ -52,6 +52,7 @@ log.position(
   dataset.
 - `autofocus`: append an autofocus result to a step-specific dataset.
 - `autofocus_rows`: read back a step's autofocus results.
+- `alignment`: append an alignment result to a step-specific dataset.
 - `yml_from_log`: extract a saved YAML configuration from an existing log file.
 
 ## Log-file layout
@@ -108,6 +109,7 @@ __all__ = [
     "specimen_current",
     "autofocus",
     "autofocus_rows",
+    "alignment",
 ]
 
 # Default python modules
@@ -606,3 +608,60 @@ def autofocus_rows(
             return []
         data = file[dataset_location][()]
     return [(int(r["Slice"]), float(r["WD"]), float(r["Beam Advance"])) for r in data]
+
+
+def alignment(
+    *,
+    step_number: int,
+    step_name: str,
+    slice_number: int,
+    log_filepath: Path,
+    result,
+) -> bool:
+    """Append one alignment result to the step's "Alignment" dataset.
+
+    `result` is an `alignment.AlignmentResult`. Call this before
+    `alignment.result_check`, so a failed run still leaves a row. The residual
+    is the last measured shift (current minus reference) in pixels, plus its
+    magnitude in microns. The beam shift is the value after the last
+    correction, in microns (dataset attribute "Units").
+    """
+
+    dataset_location = (
+        f"{step_number:02d}_{step_name}/{Constants.alignment_dataset_name}"
+    )
+    time = current_time()
+    um_per_m = 1.0e6
+    row = np.array(
+        [
+            (
+                slice_number,
+                result.iterations,
+                result.status.value,
+                result.final_score,
+                result.final_shift_px.dx,
+                result.final_shift_px.dy,
+                result.final_shift_m.magnitude_um,
+                result.beam_shift_end_m[0] * um_per_m,
+                result.beam_shift_end_m[1] * um_per_m,
+                time.human_readable,
+                time.unix,
+            )
+        ],
+        Constants.alignment_dtype,
+    )
+    with h5py.File(log_filepath, "r+") as file:
+        if dataset_location not in file:
+            dataset = file.create_dataset(
+                dataset_location,
+                (0,),
+                Constants.alignment_dtype,
+                maxshape=(None,),
+            )
+            dataset.attrs["Units"] = np.bytes_(
+                "Residual X, Residual Y [px], Residual [um], Beam Shift [um]"
+            )
+        dataset = file[dataset_location]
+        dataset.resize(dataset.shape[0] + 1, axis=0)
+        dataset[-1:] = row
+    return True
