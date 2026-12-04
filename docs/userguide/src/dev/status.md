@@ -11,15 +11,15 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 
 | Block | Scope | Code | Tests | Simulator | Hardware |
 |---|---|---|---|---|---|
-| 0 | Notes, `AGENTS.md`, GUI double-call fix | done | none (7-line deletion) | not run | not run |
-| 1 | Guide: YAML 1.3 spec, example file, sign conventions | done; user review applied (decisions 12-15) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
-| 2 | `advance.py`: stage/beam split, pattern offset | not started | | | |
+| 0 | Notes, `AGENTS.md`, GUI double-call fix | done, committed (56a2817) | none (7-line deletion) | not run | not run |
+| 1 | Guide: YAML 1.3 spec, example file, sign conventions | done, committed (04abeaf) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
+| 2 | `advance.py`: stage/beam split, pattern offset | done, not wired in (Block 6) | 60 detached in `tests/test_advance.py`; 4 of 4 mutations caught | n/a (pure) | n/a (pure) |
 | 3 | types + factory for YAML 1.3 | not started | | | |
 | 4 | `autofocus.py` registry and `sobel_bounded` | not started | | | |
 | 5 | Alignment control loop in `alignment.py`, h5 logging | not started | | | |
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
 
-Test count: not measured yet. The sandbox has no `uv`, `pytest`, `ruff`, or AutoScript.
+Test count in the sandbox: 84 pass (60 `test_advance.py`, plus `test_command_line.py` and `test__package_metadata.py`). The other 23 test files fail to collect here, because the sandbox has no `numpy` or AutoScript. The simulated tier has not run for Blocks 0 to 2.
 
 ## Results
 
@@ -51,8 +51,8 @@ Baseline claims carried from the code, not re-measured:
     4. **Hook order: retract, stage move, alignment, autofocus, operation.** (User reversed the agent's order.)
        Autofocus targets the cut face, which recedes every slice. The alignment fiducial sits on the top surface, and its focus should change only when the stage moves.
        This is also the order of the minimum working example. The agent's first draft had it backwards.
-       Consequence: a FIB step cannot enable both hooks, because its only ion image is the last alignment image. Validation rejects the combination.
-    5. Autofocus never changes the FIB `mill` beam working distance. Validation warns when a FIB step enables autofocus. (User: milling focus should likely never change.)
+       Consequence: a FIB step cannot enable both hooks. *(Replaced by decision 17: a FIB step cannot enable autofocus at all.)*
+    5. Autofocus never changes the FIB `mill` beam working distance. (User: milling focus should likely never change.) *(The warning is replaced by the error in decision 17.)*
     6. `mill.pattern.advance` is required for `never` and `interval`. A `selected_area` pattern is rejected in those modes, because its image processing places the pattern dynamically. (Accepted.)
     7. `stage_update_interval_um` must be a whole multiple of `slice_thickness_um`. (Accepted.)
     8. Defaults come from the minimum working example. `alignment.TemplateMatchSettings` (default 0.8) moves to 0.85 in Block 5. (Accepted.)
@@ -60,13 +60,20 @@ Baseline claims carried from the code, not re-measured:
 13. **`max_beam_shift_um: null` means the beam's physical limit, read from the microscope.** A larger value is a validation error. (User, 2026-12-03.)
 14. **The autofocus WD guess follows the expected cut-face position.** `wd_guess` is `nominal_plus_advance` (default) or `previous_plus_advance`. The new key `wd_change_per_advance` (default 1.0) holds the geometry factor that the minimum working example hard-coded. `resolution` became `resolution_width_px`. (User, 2026-12-03.)
 15. **FIB pattern advance and residual shift are linear only when the ion beam is perpendicular to the sample top surface.** The guide states this limit. EBSD scan-box shifts need a pre-tilt correction instead. (User, 2026-12-03.)
+16. **`wd_change_per_advance` is $k = \cos\theta$, where $\theta$ is the angle between the imaging beam and the cut-face normal, and $\theta$ must come from the geometry.** (User, 2026-12-03.)
+    In +Z laser runs the sample is usually rotated and tilted so the face is perpendicular to the e-beam ($k = 1$). FIB-only runs often cannot do that, so $\theta$ depends on `pre_tilt_deg`, the step's `t_deg`, and `rotation_side`.
+    The agent drafted the derivation on the design page ("Cut-face incidence angle"). It reproduces the three reference-frame cases. Until the user verifies it, the YAML key is set by hand.
+    *Corrections, in order:* the agent first estimated $|k| = \cos 38° = 0.788$ for an SEM at the FIB stage position. The user's first reply suggested the face is turned toward the e-beam, so the agent withdrew the estimate. The user then clarified that FIB-only runs often cannot turn the face. The draft model gives $|k| = 0.788$ again for that case ($\varphi = 36°$, `fsl_mill`, $T = 16°$), now as one row of a general formula.
+17. **A FIB step cannot enable autofocus.** Validation raises an error. FIB steps image and mill on the top surface, perpendicular to the ion beam, and its working distance does not change. This replaces the earlier warning and the alignment-plus-autofocus rule. (User, 2026-12-03.)
 
 ## Open questions
 
 1. Should `never` mode reject EBSD, EDS, and laser steps, or only warn? Current plan: warn at pre-flight.
 2. What is the EDAX EBSD scan-box correction for `never` mode? The user reports drift in FIB-only runs.
    +Z handles it because the stage absorbs the advance. The correction must account for the pre-tilt, because EBSD images the face with the electron beam at another tilt (decision 15). The math must be derived, then verified on hardware.
-3. What is the right `wd_change_per_advance` for the SEM view of the receding face? The default 1.0 comes from the minimum working example. The user must check on hardware.
+   Starting point, **unverified**: at the EBSD setup ($\theta = 70°$), a face recession $B$ moves the face $B \sin 70° = 0.940\,B$ in the image plane and $B \cos 70° = 0.342\,B$ along the beam.
+   The scan-box shift therefore starts from $0.940\,B$ along the tilt direction, before any tilt-correction foreshortening. The sign and the image axis still have to be derived.
+3. Review the draft cut-face derivation on the design page. Confirm assumptions 1 to 3 (ion column at 52° on the −Y side, trench along X, R differs only by 0° or 180°) and find the sign $\sigma$ (does the autofocus WD rise or fall over slices?).
 4. *(Resolved: decision 15. Projection factor 1 holds when the ion beam is perpendicular to the top surface.)*
 5. The residual pattern-shift sign ($-\Delta y_\text{image}$) is unverified. It needs a deliberate known pattern shift on hardware.
 6. *(Resolved: decision 10.)*
@@ -108,3 +115,11 @@ How to stage this cleanup is still open. It needs its own discussion.
 - Found two autofocus defects while documenting `sobel_bounded`: the boundary check uses `rel_tol=0.05 * lower_bound`, and the expansion loop shifts twice without re-checking. Both are recorded on the design page.
 - Applied the user's Block 1 review. The hook order is now alignment before autofocus, which matches the minimum working example; the first draft had them reversed.
   Added `wd_change_per_advance`, the `previous_plus_advance` guess, the physical beam-shift limit as the default, the FIB-step autofocus warning, the FIB alignment-plus-autofocus rejection, and the perpendicular-ion-beam limit on pattern advance.
+- Block 2: added `src/pytribeam/advance.py` (stage/beam split, pattern offset) and `tests/test_advance.py` (60 detached tests).
+  The tests assert analytic values for all three modes, exact equality with the `stage.target_position` increment $t\,(n-1)$ for slices 1 to 400, and agreement with `workflow_fib_ss.nominal_fib_pattern_advance_um` for slices 1 to 50.
+  Four deliberate mutations (interval floor, off-by-one slice, stage moving in `never`, ignored `offset_slices`) each failed 3 to 22 tests.
+- The user noted that `wd_change_per_advance` depends on the beam and the stage tilt, including the pre-tilt. Updated the guide and open question 3.
+- Linting uses ruff 0.15.11, the `uv.lock` pin. Ruff 0.17.6 enables more default rules: it reports 33 findings in `workflow.py` and `alignment.py`, which CI does not check.
+- The user corrected the WD geometry: FIB steps keep a fixed WD on the top surface, and the WD changes only for e-beam images of the milled face ($k = 1.0$ face-on, $0.342$ for EBSD). Recorded as decision 16, with a table in the guide. This replaces the agent's 0.788 estimate.
+- The user clarified that FIB-only runs often cannot tilt the face toward the e-beam. Drafted the cut-face incidence derivation from the verified +Z stage move, and checked it numerically against the three reference-frame cases. Recorded as decision 16, with open question 3 asking for review.
+- Made autofocus on a FIB step a validation error (decision 17).

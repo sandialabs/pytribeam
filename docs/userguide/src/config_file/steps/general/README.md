@@ -60,7 +60,7 @@ Alignment images a fiducial on the top surface, which does not move when the sta
 Autofocus focuses on the cut face, which recedes every slice.
 
 Both hooks need image settings. **image**, **fib**, **ebsd**, and **eds** steps have image settings. For a **fib**, **ebsd**, or **eds** step, the hooks use that step's `image` block. **laser** and **custom** steps cannot enable either hook.
-A **fib** step cannot enable both hooks: its last alignment image is its ion image (see [alignment](#alignment)), so no image would be left for autofocus. Validation rejects that combination.
+A **fib** step cannot enable autofocus. It images and mills on the top surface, perpendicular to the ion beam, and that surface's working distance does not change. Validation rejects `autofocus.enabled: true` on a **fib** step.
 
 Both blocks reject unknown keys, so a misspelled key stops validation instead of falling back to a default.
 Omitting a block is the same as `enabled: false`.
@@ -111,8 +111,7 @@ Autofocus is meant for the cut face, which recedes from the beam as material is 
 It finds the working distance that gives the sharpest image, then uses it for this step's image on this slice.
 Alignment images keep the configured working distance (see [Optional hooks](#optional-hooks-version-13)).
 
-Autofocus never changes a **fib** step's `mill` beam, which keeps its configured working distance.
-Validation prints a warning when a **fib** step enables autofocus, as a reminder that the milling focus stays fixed.
+Autofocus never changes a milling beam's working distance. **fib** steps cannot enable autofocus (see [Optional hooks](#optional-hooks-version-13)).
 
 The **method** key selects a routine by name. Every other key belongs to that method and is validated against its list. New routines register under new names.
 
@@ -135,7 +134,14 @@ Let $B_n$ be the beam-side advance before slice $n$ (see **stage_update_mode** i
     - **previous_plus_advance**: guess $= \text{WD}_\text{prev} + k\,(B_n - B_\text{prev})$, where $\text{WD}_\text{prev}$ is the working distance this step's autofocus found on its last run, and $B_\text{prev}$ is the beam-side advance at that run. The first run uses **nominal_plus_advance**. This option tracks slow drift that the advance alone does not predict.
 
     With **stage_update_mode: every_slice**, $B_n = 0$, so the guess stays at the configured (or previous) working distance.
-- **wd_change_per_advance** (*float*): The working-distance change per unit of beam-side advance, unitless (mm per mm). Positive means the working distance grows as the face recedes. Default `1.0`, the factor the first FIB-only experiments used. The right value depends on the angle between the imaging beam and the cut face, and hardware has not yet verified it.
+- **wd_change_per_advance** (*float*): The working-distance change per unit of beam-side advance, unitless (mm per mm). Positive means the working distance grows as the face recedes. Default `1.0`, the factor the first FIB-only experiments used.
+
+  Geometrically, $k = \cos\theta$, where $\theta$ is the angle between the imaging beam and the cut-face normal. For example, $\theta = 0°$ (face perpendicular to the beam) gives $k = 1.0$, and $\theta = 70°$ (an EBSD setup) gives $k = 0.342$.
+  In FIB-only runs the stage often cannot turn the face toward the electron beam, so $\theta$ depends on **pre_tilt_deg**, the step's stage tilt **t_deg**, and **rotation_side**.
+
+  > [!NOTE]
+  > The plan is for pytribeam to compute $k$ from those three values. The derivation is a draft under review on the [stage-update design page](../../../dev/stage_update_design.md). Until it is verified, set this key by hand.
+
 - **search_range_mm** (*float*): The half-width of the search window around the guess, in millimeters. Must be greater than 0.0. Default `0.2`.
 - **resolution_width_px** (*int*): The autofocus image width in pixels. One of `768`, `1536`, `3072`, `6144`. Default `768`.
 - **hfw_mm** (*float*): The horizontal field width of the autofocus images, in millimeters. Default `0.020`.

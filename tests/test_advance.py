@@ -1,0 +1,271 @@
+"""Tests for pytribeam.advance: the stage/beam split of the slice advance.
+
+Expected values are analytic. Lengths are in microns. Float comparisons use an
+absolute tolerance of 1e-12 um, far below any stage or beam resolution.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+import pytribeam.advance as adv
+from pytribeam.advance import PatternAdvance, PatternAxis, StageUpdateMode
+
+pytestmark = pytest.mark.detached
+
+TOL_UM = 1e-12
+
+
+def _split(n, t, mode, interval_um=None):
+    return adv.split(
+        slice_number=n, slice_thickness_um=t, mode=mode, interval_um=interval_um
+    )
+
+
+# --- split: every_slice -----------------------------------------------------
+
+
+@pytest.mark.parametrize("n, t, total", [(1, 2.0, 0.0), (2, 2.0, 2.0), (7, 2.0, 12.0)])
+def test_every_slice_stage_takes_full_advance(n, t, total):
+    s = _split(n, t, StageUpdateMode.EVERY_SLICE)
+    assert s.total_um == pytest.approx(total, abs=TOL_UM)
+    assert s.stage_um == pytest.approx(total, abs=TOL_UM)
+    assert s.beam_um == 0.0
+    assert (s.stage_slices, s.beam_slices) == (n - 1, 0)
+
+
+def test_every_slice_matches_stage_target_position_increment():
+    """stage.target_position uses slice_thickness * (slice_number - 1).
+
+    The +Z laser math is verified on hardware, so the stage part must equal
+    that product exactly, not just approximately.
+    """
+    for t in (0.05, 1.0, 2.0, 2.5, 10.0, 30.0):
+        for n in range(1, 401):
+            s = _split(n, t, StageUpdateMode.EVERY_SLICE)
+            assert s.stage_um == t * (n - 1)
+
+
+# --- split: never -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "n, t, total", [(1, 0.05, 0.0), (2, 0.05, 0.05), (7, 0.05, 0.30)]
+)
+def test_never_beam_takes_full_advance(n, t, total):
+    s = _split(n, t, StageUpdateMode.NEVER)
+    assert s.stage_um == 0.0
+    assert s.beam_um == pytest.approx(total, abs=TOL_UM)
+    assert (s.stage_slices, s.beam_slices) == (0, n - 1)
+
+
+# --- split: interval --------------------------------------------------------
+
+# t = 2 um, interval = 10 um, so k = 5. The stage updates before slices
+# 6, 11, 16, ...; the beam carries the remainder in between.
+INTERVAL_TABLE = [
+    # n, total, stage, beam
+    (1, 0.0, 0.0, 0.0),
+    (2, 2.0, 0.0, 2.0),
+    (5, 8.0, 0.0, 8.0),
+    (6, 10.0, 10.0, 0.0),
+    (7, 12.0, 10.0, 2.0),
+    (10, 18.0, 10.0, 8.0),
+    (11, 20.0, 20.0, 0.0),
+    (12, 22.0, 20.0, 2.0),
+]
+
+
+@pytest.mark.parametrize("n, total, stage, beam", INTERVAL_TABLE)
+def test_interval_split_table(n, total, stage, beam):
+    s = _split(n, 2.0, StageUpdateMode.INTERVAL, interval_um=10.0)
+    assert s.total_um == pytest.approx(total, abs=TOL_UM)
+    assert s.stage_um == pytest.approx(stage, abs=TOL_UM)
+    assert s.beam_um == pytest.approx(beam, abs=TOL_UM)
+
+
+def test_interval_parts_sum_to_total():
+    for n in range(1, 301):
+        s = _split(n, 0.05, StageUpdateMode.INTERVAL, interval_um=10.0)
+        assert s.stage_slices + s.beam_slices == n - 1
+        assert s.stage_um + s.beam_um == pytest.approx(s.total_um, abs=TOL_UM)
+        assert 0 <= s.beam_slices < 200
+
+
+def test_interval_of_one_slice_equals_every_slice():
+    for n in range(1, 101):
+        a = _split(n, 2.0, StageUpdateMode.INTERVAL, interval_um=2.0)
+        b = _split(n, 2.0, StageUpdateMode.EVERY_SLICE)
+        assert a == b
+
+
+def test_interval_longer_than_run_equals_never():
+    for n in range(1, 101):
+        a = _split(n, 0.05, StageUpdateMode.INTERVAL, interval_um=0.05 * 1000)
+        b = _split(n, 0.05, StageUpdateMode.NEVER)
+        assert a == b
+
+
+# --- interval_slices ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "t, interval, k",
+    [(2.0, 2.0, 1), (2.0, 10.0, 5), (0.05, 10.0, 200), (0.1, 0.3, 3), (0.02, 1.0, 50)],
+)
+def test_interval_slices_whole_multiple(t, interval, k):
+    # 0.1 -> 0.3 has ratio 2.9999999999999996 in binary floating point; the
+    # tolerance must still accept it.
+    assert adv.interval_slices(slice_thickness_um=t, interval_um=interval) == k
+
+
+@pytest.mark.parametrize("t, interval", [(2.0, 3.0), (2.0, 1.0), (0.05, 10.01)])
+def test_interval_slices_rejects_non_multiple(t, interval):
+    with pytest.raises(ValueError, match="whole multiple"):
+        adv.interval_slices(slice_thickness_um=t, interval_um=interval)
+
+
+@pytest.mark.parametrize("interval", [0.0, -2.0, None, True, "10"])
+def test_interval_slices_rejects_bad_values(interval):
+    with pytest.raises(ValueError):
+        adv.interval_slices(slice_thickness_um=2.0, interval_um=interval)
+
+
+# --- split: argument validation ---------------------------------------------
+
+
+def test_interval_mode_requires_interval():
+    with pytest.raises(ValueError, match="required"):
+        _split(3, 2.0, StageUpdateMode.INTERVAL)
+
+
+@pytest.mark.parametrize("mode", [StageUpdateMode.EVERY_SLICE, StageUpdateMode.NEVER])
+def test_other_modes_reject_interval(mode):
+    with pytest.raises(ValueError, match="must be null"):
+        _split(3, 2.0, mode, interval_um=10.0)
+
+
+@pytest.mark.parametrize("n", [0, -1, 1.0, True, None])
+def test_split_rejects_bad_slice_number(n):
+    with pytest.raises(ValueError, match="slice_number"):
+        _split(n, 2.0, StageUpdateMode.NEVER)
+
+
+@pytest.mark.parametrize("t", [0.0, -1.0, None, True])
+def test_split_rejects_bad_thickness(t):
+    with pytest.raises(ValueError, match="slice_thickness_um"):
+        _split(2, t, StageUpdateMode.NEVER)
+
+
+def test_split_rejects_mode_string():
+    with pytest.raises(TypeError):
+        _split(2, 2.0, "never")
+
+
+def test_split_is_keyword_only():
+    with pytest.raises(TypeError):
+        adv.split(2, 2.0, StageUpdateMode.NEVER)
+
+
+# --- pattern_offset_um ------------------------------------------------------
+
+
+def _offset(n, t, mode, advance, interval_um=None):
+    return adv.pattern_offset_um(
+        advance_split=_split(n, t, mode, interval_um),
+        slice_thickness_um=t,
+        pattern_advance=advance,
+    )
+
+
+def test_pattern_offset_never_y_plus():
+    # Slice 3 at t = 0.05 um: B = 2 * 0.05 = 0.10 um along +y.
+    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 0))
+    assert o.dx_um == 0.0
+    assert o.dy_um == pytest.approx(0.10, abs=TOL_UM)
+
+
+def test_pattern_offset_slice_one_is_configured_center():
+    o = _offset(1, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 0))
+    assert o == (0.0, 0.0)
+
+
+def test_pattern_offset_offset_slices_adds_thicknesses():
+    # Slice 3, offset 1: (2 + 1) * 0.05 = 0.15 um.
+    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, 1))
+    assert o.dy_um == pytest.approx(0.15, abs=TOL_UM)
+
+
+def test_pattern_offset_x_minus():
+    o = _offset(3, 0.05, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.X, -1, 0))
+    assert o.dx_um == pytest.approx(-0.10, abs=TOL_UM)
+    assert o.dy_um == 0.0
+
+
+def test_pattern_offset_every_slice_moves_only_by_offset_slices():
+    zero = _offset(
+        10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1, 0)
+    )
+    two = _offset(
+        10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1, 2)
+    )
+    assert zero == (0.0, 0.0)
+    assert two.dy_um == pytest.approx(4.0, abs=TOL_UM)
+
+
+def test_pattern_offset_interval_uses_beam_remainder():
+    # t = 2, interval 10 (k = 5), slice 7: beam part = 2 um.
+    o = _offset(
+        7,
+        2.0,
+        StageUpdateMode.INTERVAL,
+        PatternAdvance(PatternAxis.Y, 1, 0),
+        interval_um=10.0,
+    )
+    assert o.dy_um == pytest.approx(2.0, abs=TOL_UM)
+
+
+def _mwe_nominal_advance_um(slice_number, t, axis, sign, offset_slices):
+    """Copy of workflow_fib_ss.nominal_fib_pattern_advance_um (pre-refactor)."""
+    advance_count = slice_number - 1 + offset_slices
+    advance_um = sign * advance_count * t
+    if axis == "x":
+        return advance_um, 0.0
+    return 0.0, advance_um
+
+
+def test_pattern_offset_reproduces_minimum_working_example():
+    for axis in (PatternAxis.X, PatternAxis.Y):
+        for sign in (1, -1):
+            for o_slices in (0, 1, 2):
+                for n in range(1, 51):
+                    got = _offset(
+                        n,
+                        0.05,
+                        StageUpdateMode.NEVER,
+                        PatternAdvance(axis, sign, o_slices),
+                    )
+                    want = _mwe_nominal_advance_um(n, 0.05, axis.value, sign, o_slices)
+                    assert math.isclose(got.dx_um, want[0], abs_tol=TOL_UM)
+                    assert math.isclose(got.dy_um, want[1], abs_tol=TOL_UM)
+
+
+@pytest.mark.parametrize("sign", [0, 2, True, 1.0])
+def test_pattern_offset_rejects_bad_sign(sign):
+    with pytest.raises(ValueError, match="sign"):
+        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, sign, 0))
+
+
+@pytest.mark.parametrize("o_slices", [-1, 1.5, True])
+def test_pattern_offset_rejects_bad_offset_slices(o_slices):
+    with pytest.raises(ValueError, match="offset_slices"):
+        _offset(
+            2, 2.0, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1, o_slices)
+        )
+
+
+def test_pattern_offset_rejects_axis_string():
+    with pytest.raises(TypeError):
+        _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance("y", 1, 0))

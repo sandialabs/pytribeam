@@ -44,7 +44,7 @@ The beam part goes to every step that can absorb it:
 
 - **FIB steps** shift the pattern center by the beam part (see "Pattern advance").
 - **Steps with alignment enabled** re-center the field of view with beam shift after template matching.
-- **Steps with autofocus enabled** focus on the cut face. The search centers on the configured (or last found) working distance plus $k\,B_n$, where $k$ is `wd_change_per_advance` (default 1.0, from the minimum working example, unverified).
+- **Steps with autofocus enabled** focus on the cut face. The search centers on the configured (or last found) working distance plus $k\,B_n$, where $k = \cos\theta$ is `wd_change_per_advance` and $\theta$ is the angle between the imaging beam and the cut-face normal. See "Cut-face incidence angle" below for how $\theta$ follows from pre-tilt, tilt, and rotation side. FIB steps cannot autofocus.
 - **EBSD, EDS, and laser steps** do not absorb the beam part yet.
   Their scan boxes and patterns stay fixed while the face recedes.
   The user reported that the EDAX EBSD scan box drifts in FIB-only runs. +Z sectioning does not have this problem because the stage absorbs the full advance.
@@ -65,6 +65,66 @@ This reproduces `nominal_fib_pattern_advance_um` (workflow_fib_ss.py:743) in `ne
 > [!WARNING]
 > The advance is a linear shift in the patterning frame. This is valid only when the ion beam is perpendicular to the sample top surface.
 > In that geometry the FIB looks down on the top surface, which holds the fiducial, and cuts perpendicular to it (user, 2026-12-03).
+
+## Cut-face incidence angle (draft, needs user check)
+
+The autofocus guess (`wd_change_per_advance`, $k$) and any EBSD scan-box shift both depend on the angle $\theta$ between the electron beam and the receding cut face.
+In FIB-only runs, the stage often cannot turn the face toward the electron beam, so $\theta$ must come from the pre-tilt, the step's stage tilt, and its rotation side.
+This section derives $\theta$. **Hardware has not verified it, and the user has not yet reviewed it.**
+
+### Frames and anchors
+
+- Chamber frame: RAW axes as in [Reference Frame Conventions](../reference_frame/README.md). +X out of the door, +Y toward the laser, +Z toward the electron column. The electron beam travels along $\hat{b} = (0, 0, -1)$.
+- Stage frame: the translation axes tilt with T. The reference-frame page states this ("the rotation of the tilt axis T rotates the Z and Y axes as well"). It is why the verified +Z stage move does not depend on the step's tilt.
+- Tilt: $+T$ is a right-hand rotation about +X. The guide says +T is counterclockwise seen from the front door, where +X points at the viewer.
+- Rotation side: $s = +1$ for `fsl_mill` and $s = -1$ for `fib_mill`. `fib_mill` is the sample rotated 180° in R, which flips stage Y.
+
+**Anchor (verified on hardware).** The +Z stage move is $t\,(0, -s\sin\varphi, \cos\varphi)$ in the stage frame (stage.py:384-393). This move brings the new cut face back to the old one, so it points along the top-surface normal:
+
+$$ \hat{n}_\text{top} = (0,\; -s\sin\varphi,\; \cos\varphi) \quad \text{(stage frame).} $$
+
+In the chamber frame at tilt $T$, $\hat{n}_\text{top}$ makes a signed angle $\alpha = s\,\varphi + T$ with +Z, measured toward $-Y$:
+
+$$ \hat{n}_\text{top} = (0,\; -\sin\alpha,\; \cos\alpha) \quad \text{(chamber frame).} $$
+
+A numerical check reproduces the three cases on the reference-frame page:
+
+| Case | Inputs | Model result | Guide |
+|---|---|---|---|
+| Laser milling | `fsl_mill`, $\varphi = 30°$, $T = 0°$ | top surface ∥ laser (90.0° to the normal) | ∥ laser |
+| Laser milling | `fsl_mill`, $\varphi = 36°$, $T = -6°$ | 90.0° | ∥ laser |
+| Electron imaging | `fib_mill`, $\varphi = 30°$, $T = +30°$ | $\hat{n}_\text{top} = (0, 0, 1)$ | face ⟂ e-beam |
+
+The laser travels along $(0, -\sin 60°, -\cos 60°)$, from the +Y side at 60° to the electron column.
+
+### FIB-only cut face
+
+Assumptions, each to be confirmed by the user:
+
+1. The ion column sits 52° from the electron column, on the −Y side, so the ion beam travels along $(0, \sin 52°, -\cos 52°)$.
+   Normal incidence needs $\alpha = 52°$. For $\varphi = 36°$ this is `fsl_mill` with $T = 16°$. `fib_mill` would need $T = 88°$, beyond the stage range.
+2. The cut face is perpendicular to the top surface. Its normal (the advance direction $\hat{a}$) lies in the top surface and in the plane perpendicular to the tilt axis X. In other words, the trench runs along X, and the pattern advances along the FIB image y axis with zero scan rotation.
+3. Steps differ in R only by 0° or 180° (the two rotation sides). Other R values would turn $\hat{a}$ out of the YZ plane, and the model does not cover them.
+
+Under these assumptions, $\hat{a} = \sigma\,(0, \cos\alpha, \sin\alpha)$ in the chamber frame. $\sigma = \pm 1$ says which way the material is removed. For an imaging step at tilt $T_\text{img}$ with rotation side $s_\text{img}$, let $\alpha = s_\text{img}\varphi + T_\text{img}$. Then
+
+$$ k = \hat{a}\cdot\hat{b} = -\sigma \sin\alpha, \qquad \text{in-image component} = |\cos\alpha| . $$
+
+Example values for $\varphi = 36°$, `fsl_mill` (numerical check):
+
+| Imaging tilt $T$ | $\alpha$ | $\lvert k \rvert$ (WD change per unit advance) | In-image shift per unit advance |
+|---|---|---|---|
+| 16° (the FIB position) | 52° | 0.788 | 0.616 |
+| 0° | 36° | 0.588 | 0.809 |
+| 54° | 90° | 1.000 | 0.000 |
+
+For the EBSD setup, the face normal sits 70° from the beam, so $|\sin\alpha| = \cos 70°$. That gives $|k| = 0.342$ and an in-image shift of $0.940$ per unit advance.
+
+### Not yet determined
+
+- **The sign $\sigma$.** It depends on which side of the fiducial the trench opens, and on how the FIB image y axis maps to the chamber. One observation settles it: over about 20 slices, does the autofocus WD rise or fall?
+- **The in-image direction**, and how tilt correction foreshortens it. This is needed for the EBSD scan box.
+- **The 52° column angle.** It is an instrument fact the user supplied, not a value in the code. `constants.py` has no column angles.
 
 ## Sign conventions
 
@@ -155,7 +215,7 @@ steps:
     mill:
       pattern:
         advance: {axis: y, sign: 1, offset_slices: 0}
-  sem_image:                        # a FIB step cannot enable both alignment and autofocus
+  sem_image:                        # FIB steps cannot enable autofocus
     step_general:
       autofocus:                    # optional; strict keys; method selects a registry entry
         enabled: true
@@ -182,7 +242,13 @@ The guide pages are now the specification for every key, default, and error:
 
 ### Modules
 
-- `advance.py` (new, AutoScript-free): the stage/beam split and the pattern offset.
+- `advance.py` (new, AutoScript-free; **built in Block 2**): the stage/beam split and the pattern offset.
+  - `StageUpdateMode` (`every_slice`, `never`, `interval`) and `PatternAxis` (`x`, `y`) enums.
+  - `AdvanceSplit(total_um, stage_um, beam_um, stage_slices, beam_slices)` and `PatternAdvance(axis, sign, offset_slices)` records, plus `PatternOffset(dx_um, dy_um)`.
+  - `advance.interval_slices(*, slice_thickness_um, interval_um) -> int` returns $k$. It rejects an interval that is not a whole multiple within a relative tolerance of $10^{-9}$, which absorbs YAML float rounding (0.3 / 0.1 = 2.9999999999999996).
+  - `advance.split(*, slice_number, slice_thickness_um, mode, interval_um=None) -> AdvanceSplit`.
+  - `advance.pattern_offset_um(*, advance_split, slice_thickness_um, pattern_advance) -> PatternOffset`, the nominal offset without the alignment residual.
+  - Not yet wired in: `stage.target_position` and the FIB operation start calling it in Block 6, once `GeneralSettings` carries the mode (Block 3).
 - `autofocus.py` (new): the `METHODS` registry, `autofocus.run`, and `sobel_bounded` ported from `auto_functions.py`.
   A new routine registers by name and declares its own parameter schema.
 - `alignment.py`: gains the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
