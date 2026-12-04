@@ -1,5 +1,6 @@
 # python standard libraries
 from pathlib import Path
+from types import SimpleNamespace
 
 # 3rd party libraries
 import pytest
@@ -214,6 +215,81 @@ def test_prepare_milling(microscope):
         == f"Invalid application file on this system, there is no patterning application with name: 'invalid'."
     )
     microscope.patterning.clear_patterns()
+
+
+class TestMillOperationImagePath:
+    """fib.mill_operation builds the selected-area ion image path from exp_dir.
+
+    The microscope calls are replaced by recorders, so these tests check the
+    path logic only. They import AutoScript through `types`, so they run in the
+    simulated tier, not on a live microscope.
+    """
+
+    @staticmethod
+    def _patch(monkeypatch):
+        seen = {}
+        monkeypatch.setattr(fib, "shutter_control", lambda **kw: None)
+        monkeypatch.setattr(fib.img, "imaging_device", lambda **kw: None)
+        monkeypatch.setattr(fib, "prepare_milling", lambda **kw: None)
+
+        def fake_create(geometry, microscope, kwargs):
+            seen["input_image_path"] = kwargs["input_image_path"]
+
+        monkeypatch.setattr(fib, "create_pattern", fake_create)
+        return seen
+
+    @staticmethod
+    def _settings(fib_settings):
+        microscope = SimpleNamespace(patterning=SimpleNamespace(run=lambda: None))
+        return fib_settings._replace(microscope=microscope)
+
+    @pytest.mark.simulated
+    def test_selected_area_reads_the_slice_image_from_the_step_folder(
+        self, monkeypatch, tmp_path
+    ):
+        seen = self._patch(monkeypatch)
+        step_dir = tmp_path / "mill"
+        step_dir.mkdir()
+        (step_dir / "0003.tif").write_bytes(b"ion image")
+        fib_settings = self._settings(
+            stream_pattern(None, tmp_path / "recipe.py", tmp_path / "mask.tif")
+        )
+        step = SimpleNamespace(name="mill")
+        general = SimpleNamespace(exp_dir=tmp_path)
+
+        fib.mill_operation(
+            step=step,
+            fib_settings=fib_settings,
+            general_settings=general,
+            slice_number=3,
+        )
+        assert seen["input_image_path"] == step_dir / "0003.tif"
+
+    @pytest.mark.simulated
+    def test_selected_area_without_the_image_raises(self, monkeypatch, tmp_path):
+        self._patch(monkeypatch)
+        fib_settings = self._settings(
+            stream_pattern(None, tmp_path / "recipe.py", tmp_path / "mask.tif")
+        )
+        with pytest.raises(ValueError, match="was not found"):
+            fib.mill_operation(
+                step=SimpleNamespace(name="mill"),
+                fib_settings=fib_settings,
+                general_settings=SimpleNamespace(exp_dir=tmp_path),
+                slice_number=3,
+            )
+
+    @pytest.mark.simulated
+    def test_box_pattern_needs_no_image(self, monkeypatch, tmp_path):
+        seen = self._patch(monkeypatch)
+        fib_settings = self._settings(rectangle_pattern(None))
+        fib.mill_operation(
+            step=SimpleNamespace(name="mill"),
+            fib_settings=fib_settings,
+            general_settings=SimpleNamespace(exp_dir=tmp_path),
+            slice_number=1,
+        )
+        assert seen["input_image_path"] is None
 
 
 class TestPatterns:

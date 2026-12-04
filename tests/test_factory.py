@@ -995,20 +995,21 @@ class TestConfigVersion13:
         assert gs.stage_update_mode == tbt.StageUpdateMode.NEVER
 
     @pytest.mark.simulated
-    def test_general_interval(self, config_factory):
-        # slice_thickness_um is 2.0 in the base config; 10 um is 5 slices.
-        _, _, gs = _v13_load(
-            config_factory,
-            "general_config.yml",
-            {
-                "general": {
-                    "stage_update_mode": "interval",
-                    "stage_update_interval_um": 10.0,
-                }
-            },
-        )
-        assert gs.stage_update_mode == tbt.StageUpdateMode.INTERVAL
-        assert gs.stage_update_interval_um == pytest.approx(10.0)
+    def test_general_interval_is_rejected_at_validation(self, config_factory):
+        # slice_thickness_um is 2.0 in the base config; 10 um is 5 slices. The
+        # value parses, but no stage move exists for it, so validation stops it
+        # before any slice runs.
+        with pytest.raises(ValueError, match="'interval' is not supported yet"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {
+                    "general": {
+                        "stage_update_mode": "interval",
+                        "stage_update_interval_um": 10.0,
+                    }
+                },
+            )
 
     @pytest.mark.simulated
     def test_general_interval_not_multiple(self, config_factory):
@@ -1089,7 +1090,75 @@ class TestConfigVersion13:
         )
         step = _v13_step(microscope, db, fmt, gs)
         k = step.autofocus_settings.params.wd_change_per_advance
-        assert k == pytest.approx(0.5878, abs=1e-4)
+        # sectioning_axis Z, pre-tilt 36, T 0, fsl_mill: alpha = 36 deg, k = cos 36.
+        assert k == pytest.approx(0.8090, abs=1e-4)
+
+    @pytest.mark.simulated
+    def test_y_axis_never_uses_the_stage_y_face_for_k(self, config_factory, microscope):
+        # Y- with zero pre-tilt and T = 20 deg: k = sin 20 = 0.3420.
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "general": {
+                    "sectioning_axis": "Y-",
+                    "pre_tilt_deg": 0.0,
+                    "stage_update_mode": "never",
+                },
+                "steps": {
+                    "image_test": {
+                        "step_general": {
+                            "stage": {"initial_position": {"t_deg": 20.0}},
+                            "autofocus": {"enabled": True, "method": "sobel_bounded"},
+                        }
+                    }
+                },
+            },
+        )
+        step = _v13_step(microscope, db, fmt, gs)
+        k = step.autofocus_settings.params.wd_change_per_advance
+        assert k == pytest.approx(0.3420, abs=1e-4)
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize(
+        "general, match",
+        [
+            (
+                {"sectioning_axis": "Y-", "stage_update_mode": "never"},
+                "needs pre_tilt_deg 0.0",
+            ),
+            (
+                {"sectioning_axis": "Y-", "stage_update_mode": "every_slice"},
+                "needs pre_tilt_deg 0.0",
+            ),
+            (
+                {"sectioning_axis": "X+", "stage_update_mode": "never"},
+                "not implemented",
+            ),
+        ],
+    )
+    def test_y_axis_rules_reject_bad_combinations(self, config_factory, general, match):
+        with pytest.raises(ValueError, match=match):
+            _v13_load(config_factory, "general_config.yml", {"general": general})
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize("mode", ["every_slice", "never"])
+    def test_y_axis_is_accepted_with_zero_pre_tilt_in_every_mode(
+        self, config_factory, mode
+    ):
+        _, _, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "general": {
+                    "sectioning_axis": "Y+",
+                    "pre_tilt_deg": 0.0,
+                    "stage_update_mode": mode,
+                }
+            },
+        )
+        assert gs.sectioning_axis == tbt.SectioningAxis.Y_POS
+        assert gs.stage_update_mode.value == mode
 
     @pytest.mark.simulated
     def test_image_alignment_uses_physical_beam_shift_limit(

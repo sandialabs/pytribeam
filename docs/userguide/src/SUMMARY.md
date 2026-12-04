@@ -23,6 +23,7 @@
 - [Contributing](contributing.md)
 - [Development Notes](dev/status.md)
     - [Stage-Update Design](dev/stage_update_design.md)
+    - [Hardware Checks](dev/hardware_checks.md)
 <!-- - [Command Line Interface](cli/README.md) -->
 
 -----------

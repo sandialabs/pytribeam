@@ -328,76 +328,212 @@ def test_pattern_offset_rejects_axis_string():
 
 # --- wd_change_per_advance ----------------------------------------------------
 
-# alpha = s * pre_tilt + T; k = |sin(alpha)|. Values from the design page table.
+# The face direction is a = (0, -sin(alpha), cos(alpha)) for Z, with
+# alpha = s * pre_tilt + T, and a = (0, +-cos T, +-sin T) for Y+ and Y- at zero
+# pre-tilt. The beam is b = (0, 0, -1), so k = |a_Z|.
+Z = adv.SectioningAxis.Z
+Y_NEG = adv.SectioningAxis.Y_NEG
+Y_POS = adv.SectioningAxis.Y_POS
+
 WD_TABLE = [
-    # pre_tilt, T, side, k
-    (36.0, 16.0, 1, math.sin(math.radians(52.0))),  # FIB normal-incidence position
-    (36.0, 0.0, 1, math.sin(math.radians(36.0))),
-    (36.0, 54.0, 1, 1.0),  # face perpendicular to the electron beam
-    (0.0, 52.0, 1, math.sin(math.radians(52.0))),
-    (0.0, 52.0, -1, math.sin(math.radians(52.0))),  # zero pre-tilt: side is moot
-    (30.0, 30.0, -1, 0.0),  # top surface faces the beam: cut face is edge-on
-    (36.0, -60.0, 1, math.sin(math.radians(24.0))),
+    # axis, pre_tilt, T, side, k
+    (Z, 36.0, 16.0, 1, math.cos(math.radians(52.0))),  # FIB normal-incidence position
+    (Z, 36.0, 0.0, 1, math.cos(math.radians(36.0))),
+    (Z, 36.0, 54.0, 1, 0.0),  # alpha = 90: top surface edge-on, face along the beam
+    (Z, 36.0, -36.0, 1, 1.0),  # alpha = 0: top surface faces the beam
+    (Z, 0.0, 52.0, 1, math.cos(math.radians(52.0))),
+    (Z, 0.0, 52.0, -1, math.cos(math.radians(52.0))),  # zero pre-tilt: side is moot
+    (Z, 36.0, -60.0, 1, math.cos(math.radians(24.0))),
+    (Y_NEG, 0.0, 20.0, 1, math.sin(math.radians(20.0))),  # EBSD, 70 deg from the beam
+    (Y_POS, 0.0, 20.0, 1, math.sin(math.radians(20.0))),  # sign of the axis drops out
+    (Y_NEG, 0.0, 52.0, -1, math.sin(math.radians(52.0))),  # side is ignored for Y
+    (Y_NEG, 0.0, 0.0, 1, 0.0),  # face advances along the image plane: edge-on
+    (Y_NEG, 0.0, 90.0, 1, 1.0),  # stage Y points along the beam
 ]
 
 
-@pytest.mark.parametrize("pre_tilt, tilt, side, k", WD_TABLE)
-def test_wd_change_per_advance_table(pre_tilt, tilt, side, k):
+@pytest.mark.parametrize("axis, pre_tilt, tilt, side, k", WD_TABLE)
+def test_wd_change_per_advance_table(axis, pre_tilt, tilt, side, k):
     got = adv.wd_change_per_advance(
-        pre_tilt_deg=pre_tilt, stage_tilt_deg=tilt, rotation_side_sign=side
+        sectioning_axis=axis,
+        pre_tilt_deg=pre_tilt,
+        stage_tilt_deg=tilt,
+        rotation_side_sign=side,
     )
     assert got == pytest.approx(k, abs=1e-12)
 
 
+def _k(axis, p, t, s=1):
+    return adv.wd_change_per_advance(
+        sectioning_axis=axis, pre_tilt_deg=p, stage_tilt_deg=t, rotation_side_sign=s
+    )
+
+
 def test_wd_change_per_advance_numbers():
     # Rounded values quoted in the guide and the design page.
-    def k(p, t, s):
-        return adv.wd_change_per_advance(
-            pre_tilt_deg=p, stage_tilt_deg=t, rotation_side_sign=s
-        )
+    assert round(_k(Z, 36.0, 16.0), 3) == 0.616  # cos 52
+    assert round(_k(Z, 36.0, 0.0), 3) == 0.809  # cos 36
+    # EBSD at 70 deg: Y- cut at T = 20 gives sin 20, a Z cut at alpha = 20 gives cos 20.
+    assert round(_k(Y_NEG, 0.0, 20.0), 3) == 0.342
+    assert round(_k(Z, 0.0, 20.0), 3) == 0.940
 
-    assert round(k(36.0, 16.0, 1), 3) == 0.788
-    assert round(k(36.0, 0.0, 1), 3) == 0.588
-    # EBSD: face normal 70 deg from the beam, |sin(alpha)| = cos(70 deg).
-    assert round(k(0.0, 20.0, 1), 3) == 0.342
+
+def test_z_and_y_swap_sine_and_cosine_at_the_same_angle():
+    # The two faces are perpendicular. At alpha = T = 20 deg their factors are
+    # cos 20 = 0.940 (Z, top-surface normal) and sin 20 = 0.342 (Y, along stage Y).
+    z = _k(Z, 0.0, 20.0)
+    y = _k(Y_NEG, 0.0, 20.0)
+    assert z == pytest.approx(math.cos(math.radians(20.0)), abs=1e-12)
+    assert y == pytest.approx(math.sin(math.radians(20.0)), abs=1e-12)
+    assert z**2 + y**2 == pytest.approx(1.0, abs=1e-12)
 
 
 def test_wd_change_per_advance_never_negative():
-    for p in range(-60, 61, 5):
-        for t in range(-60, 61, 5):
-            for s in (1, -1):
-                got = adv.wd_change_per_advance(
-                    pre_tilt_deg=float(p), stage_tilt_deg=float(t), rotation_side_sign=s
-                )
-                assert 0.0 <= got <= 1.0
+    for axis in (Z, Y_NEG):
+        for p in range(-60, 61, 5):
+            if axis is not Z and p != 0:
+                continue
+            for t in range(-60, 61, 5):
+                for s in (1, -1):
+                    got = _k(axis, float(p), float(t), s)
+                    assert 0.0 <= got <= 1.0
 
 
 def test_wd_change_per_advance_rotation_side_flips_pre_tilt():
-    # fib_mill (-1) at pre-tilt p equals fsl_mill (+1) at pre-tilt -p.
-    a = adv.wd_change_per_advance(
-        pre_tilt_deg=36.0, stage_tilt_deg=10.0, rotation_side_sign=-1
-    )
-    b = adv.wd_change_per_advance(
-        pre_tilt_deg=-36.0, stage_tilt_deg=10.0, rotation_side_sign=1
-    )
+    # fib_mill (-1) at pre-tilt p equals fsl_mill (+1) at pre-tilt -p (axis Z).
+    a = _k(Z, 36.0, 10.0, -1)
+    b = _k(Z, -36.0, 10.0, 1)
     assert a == pytest.approx(b, abs=1e-12)
-    assert a == pytest.approx(math.sin(math.radians(26.0)), abs=1e-12)
+    assert a == pytest.approx(math.cos(math.radians(26.0)), abs=1e-12)
 
 
 @pytest.mark.parametrize("side", [0, 2, True, 1.0, "fsl_mill"])
-def test_wd_change_per_advance_rejects_bad_side(side):
+def test_wd_change_per_advance_rejects_bad_side_for_z(side):
     with pytest.raises(ValueError, match="rotation_side_sign"):
-        adv.wd_change_per_advance(
-            pre_tilt_deg=36.0, stage_tilt_deg=16.0, rotation_side_sign=side
-        )
+        _k(Z, 36.0, 16.0, side)
+
+
+def test_wd_change_per_advance_y_ignores_a_bad_side():
+    assert _k(Y_NEG, 0.0, 20.0, "anything") == pytest.approx(
+        math.sin(math.radians(20.0)), abs=1e-12
+    )
 
 
 @pytest.mark.parametrize("value", [None, "36", True])
 def test_wd_change_per_advance_rejects_bad_angle(value):
     with pytest.raises(ValueError, match="must be a number"):
         adv.wd_change_per_advance(
-            pre_tilt_deg=value, stage_tilt_deg=16.0, rotation_side_sign=1
+            sectioning_axis=Z,
+            pre_tilt_deg=value,
+            stage_tilt_deg=16.0,
+            rotation_side_sign=1,
         )
+
+
+@pytest.mark.parametrize("axis", [Y_NEG, Y_POS])
+def test_wd_change_per_advance_y_axis_needs_zero_pre_tilt(axis):
+    with pytest.raises(ValueError, match="needs pre_tilt_deg 0.0"):
+        _k(axis, 36.0, 16.0)
+
+
+def test_wd_change_per_advance_rejects_a_string_axis():
+    with pytest.raises(TypeError, match="SectioningAxis"):
+        adv.wd_change_per_advance(
+            sectioning_axis="Z", pre_tilt_deg=0.0, stage_tilt_deg=0.0
+        )
+
+
+# --- cut_axis_check -------------------------------------------------------------
+
+
+def _check(axis_value, pre_tilt=0.0):
+    return adv.cut_axis_check(axis_value=axis_value, pre_tilt_deg=pre_tilt)
+
+
+@pytest.mark.parametrize("pre_tilt", [0.0, 36.0, -6.0])
+def test_cut_axis_check_z_accepts_any_pre_tilt(pre_tilt):
+    assert _check("Z", pre_tilt) is adv.SectioningAxis.Z
+
+
+@pytest.mark.parametrize("value, axis", [("Y-", Y_NEG), ("Y+", Y_POS)])
+def test_cut_axis_check_y_accepts_zero_pre_tilt(value, axis):
+    assert _check(value) is axis
+
+
+@pytest.mark.parametrize("value", ["Y-", "Y+"])
+@pytest.mark.parametrize("pre_tilt", [36.0, -6.0, 0.5])
+def test_cut_axis_check_y_rejects_pre_tilt(value, pre_tilt):
+    with pytest.raises(ValueError, match="needs pre_tilt_deg 0.0"):
+        _check(value, pre_tilt=pre_tilt)
+
+
+def test_cut_axis_check_takes_no_stage_update_mode():
+    # Y cuts run with every stage_update_mode (user, 2026-12-04), so the check
+    # must not read one.
+    with pytest.raises(TypeError):
+        adv.cut_axis_check(
+            axis_value="Y-", pre_tilt_deg=0.0, mode=StageUpdateMode.EVERY_SLICE
+        )
+
+
+def test_mode_support_check_rejects_interval_at_validation():
+    with pytest.raises(ValueError, match="'interval' is not supported yet"):
+        adv.mode_support_check(mode=StageUpdateMode.INTERVAL)
+
+
+@pytest.mark.parametrize("mode", [StageUpdateMode.EVERY_SLICE, StageUpdateMode.NEVER])
+def test_mode_support_check_accepts_the_built_modes(mode):
+    assert adv.mode_support_check(mode=mode) is None
+
+
+# --- y_move_um ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "axis, side_sign, expected_um",
+    [
+        # Y-: fsl_mill subtracts, fib_mill adds (minimum working example).
+        (Y_NEG, 1, -20.0),
+        (Y_NEG, -1, 20.0),
+        # Y+ is the mirror image.
+        (Y_POS, 1, 20.0),
+        (Y_POS, -1, -20.0),
+    ],
+)
+def test_y_move_um_signs(axis, side_sign, expected_um):
+    got = adv.y_move_um(
+        sectioning_axis=axis, rotation_side_sign=side_sign, stage_um=20.0
+    )
+    assert got == pytest.approx(expected_um, abs=1e-12)
+
+
+def test_y_move_um_is_zero_for_a_zero_stage_part():
+    assert (
+        adv.y_move_um(sectioning_axis=Y_NEG, rotation_side_sign=1, stage_um=0.0) == 0.0
+    )
+
+
+def test_y_move_um_rejects_the_z_axis():
+    with pytest.raises(ValueError, match="needs a Y cut"):
+        adv.y_move_um(sectioning_axis=Z, rotation_side_sign=1, stage_um=1.0)
+
+
+@pytest.mark.parametrize("side_sign", [0, 2, None])
+def test_y_move_um_rejects_a_bad_side_sign(side_sign):
+    with pytest.raises(ValueError, match="rotation_side_sign"):
+        adv.y_move_um(sectioning_axis=Y_NEG, rotation_side_sign=side_sign, stage_um=1.0)
+
+
+@pytest.mark.parametrize("value", ["X+", "X-"])
+def test_cut_axis_check_x_is_not_implemented(value):
+    with pytest.raises(ValueError, match="not implemented"):
+        _check(value)
+
+
+@pytest.mark.parametrize("value", ["FIB_SS", "z", "", None])
+def test_cut_axis_check_rejects_unknown_values(value):
+    with pytest.raises(ValueError, match="Unsupported sectioning_axis"):
+        _check(value)
 
 
 # --- stage_update_parse (general section, config 1.3) -----------------------
@@ -436,6 +572,121 @@ def test_stage_update_interval():
 def test_stage_update_errors(mode_value, interval, match):
     with pytest.raises(ValueError, match=match):
         _stage(mode_value, interval)
+
+
+# --- scan_box_shift_um -----------------------------------------------------------
+
+
+def _scan(**overrides):
+    values = dict(
+        beam_advance_um=50.0,
+        sectioning_axis=Y_NEG,
+        pre_tilt_deg=0.0,
+        stage_tilt_deg=20.0,
+        rotation_side_sign=1,
+    )
+    values.update(overrides)
+    return adv.scan_box_shift_um(**values)
+
+
+def test_scan_box_shift_y_cut_at_t20_is_the_image_plane_number():
+    # Y- cut at T = 20 deg: a = (0, -cos 20, -sin 20). The image shows the part
+    # perpendicular to the beam: B cos 20 = 50 * 0.9396926208 = 46.98 um.
+    assert _scan() == pytest.approx(50.0 * 0.9396926208, abs=1e-6)
+
+
+def test_scan_box_shift_z_cut_swaps_sine_and_cosine():
+    # Z cut with alpha = 20 deg: a = (0, -sin 20, cos 20). B sin 20 = 17.10 um.
+    got = _scan(sectioning_axis=Z, pre_tilt_deg=0.0, stage_tilt_deg=20.0)
+    assert got == pytest.approx(50.0 * 0.3420201433, abs=1e-6)
+
+
+def test_scan_box_shift_z_cut_uses_the_pre_tilt_and_side():
+    # alpha = s * phi + T = -36 + 56 = 20 deg for fib_mill, the same as above.
+    got = _scan(
+        sectioning_axis=Z, pre_tilt_deg=36.0, stage_tilt_deg=56.0, rotation_side_sign=-1
+    )
+    assert got == pytest.approx(50.0 * 0.3420201433, abs=1e-6)
+
+
+def test_scan_box_shift_is_zero_at_zero_advance():
+    assert _scan(beam_advance_um=0.0) == 0.0
+
+
+def test_scan_box_shift_is_linear_in_the_advance():
+    assert _scan(beam_advance_um=50.0) == pytest.approx(
+        50 * _scan(beam_advance_um=1.0), rel=1e-12
+    )
+
+
+def test_scan_box_shift_45_degrees_numbers():
+    # T = 45 deg, Y- cut: B cos 45 = 35.3553 um.
+    assert _scan(stage_tilt_deg=45.0) == pytest.approx(50.0 * math.sqrt(0.5), abs=1e-9)
+
+
+def test_scan_box_shift_y_cut_at_zero_tilt_shows_the_whole_advance():
+    # T = 0: stage Y lies in the image plane, so the edge moves the full 50 um.
+    assert _scan(stage_tilt_deg=0.0) == pytest.approx(50.0, abs=1e-9)
+
+
+def test_scan_box_shift_y_cut_along_the_beam_has_no_image_shift():
+    # T = 90 deg: stage Y points along the beam, so the face recedes along it.
+    assert _scan(stage_tilt_deg=90.0) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_scan_box_shift_y_axis_sign_drops_out():
+    assert _scan(sectioning_axis=Y_POS) == pytest.approx(_scan(sectioning_axis=Y_NEG))
+
+
+@pytest.mark.parametrize("advance_um", [-0.1, "5", True, None])
+def test_scan_box_shift_rejects_a_bad_advance(advance_um):
+    with pytest.raises(ValueError, match="beam_advance_um"):
+        _scan(beam_advance_um=advance_um)
+
+
+def test_scan_box_shift_is_keyword_only():
+    with pytest.raises(TypeError):
+        adv.scan_box_shift_um(50.0, Y_NEG, 0.0, 20.0, 1)
+
+
+# --- line_fit ---------------------------------------------------------------------
+
+
+def test_line_fit_recovers_an_exact_line():
+    x = [0.0, 1.0, 2.0, 3.0]
+    got = adv.line_fit(x=x, y=[2.0 * xi + 5.0 for xi in x])
+    assert got.slope == pytest.approx(2.0, abs=1e-12)
+    assert got.intercept == pytest.approx(5.0, abs=1e-12)
+    assert got.max_abs_residual == pytest.approx(0.0, abs=1e-12)
+
+
+def test_line_fit_least_squares_on_noisy_points():
+    # Points (0,0), (1,1), (2,1), (3,3): mean x 1.5, mean y 1.25,
+    # Sxy = 4.5, Sxx = 5, so slope 0.9 and intercept 1.25 - 0.9 * 1.5 = -0.1.
+    got = adv.line_fit(x=[0, 1, 2, 3], y=[0, 1, 1, 3])
+    assert got.slope == pytest.approx(0.9, abs=1e-12)
+    assert got.intercept == pytest.approx(-0.1, abs=1e-12)
+    # Residuals are 0.1, 0.2, -0.7, 0.4. The worst miss is at x = 2:
+    # 1 - (0.9 * 2 - 0.1) = -0.7.
+    assert got.max_abs_residual == pytest.approx(0.7, abs=1e-12)
+
+
+def test_line_fit_negative_slope():
+    got = adv.line_fit(x=[0.0, 10.0], y=[1.0, -4.0])
+    assert got.slope == pytest.approx(-0.5, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "x, y, match",
+    [
+        ([1.0], [1.0], "at least 2"),
+        ([1.0, 1.0], [1.0, 2.0], "distinct"),
+        ([1.0, 2.0], [1.0], "points"),
+    ],
+)
+def test_line_fit_rejects_bad_input(x, y, match):
+    with pytest.raises(ValueError, match=match):
+        adv.line_fit(x=x, y=y)
 
 
 # --- pattern_advance_parse (FIB mill.pattern.advance, config 1.3) ------------

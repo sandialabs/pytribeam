@@ -3,7 +3,7 @@ general:
   slice_thickness_um: 0.05
   max_slice_num: 200
   pre_tilt_deg: 0.0
-  sectioning_axis: Z
+  sectioning_axis: Y-
   stage_update_mode: never
   stage_update_interval_um: null
   stage_translational_tol_um: 0.5

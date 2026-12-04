@@ -1,0 +1,177 @@
+# Hardware checks
+
+Run these on the microscope before a full experiment that uses the 1.3 features.
+Every check names what it settles, what to run, and which output to paste back.
+The sandbox and the simulator cannot run any of them.
+
+> [!CAUTION]
+> These checks move the stage, scan the beams, and (check 6) mill. Run them only with a sample you can lose, and only if you know the machine.
+> The checks that mill say so. Stop at any prompt you do not expect.
+
+`tests/conftest.py` stops the pytest session after the first failed `hardware` or `laser_hardware` test, so no later test starts from an unknown stage or beam state. The hook does not move the stage back. Check the stage before another run.
+
+The checks are in the order to run them. Checks 1 to 3 need no sample change from the standard hardware test run.
+Check 4 and check 5 need a FIB-only sample with a fiducial.
+Check 7 settles the EBSD scan-box question and needs the EDAX software.
+Check 8 settles the sign of the stage Y move and needs a fiducial you can see on the cut face or the top surface.
+
+| # | Settles | Needs | Time (estimate, not measured) |
+|---|---|---|---|
+| 1 | Hardware tier still passes | empty chamber, standard preparation | 20 min |
+| 2 | Beam-shift limits (open question 8) | check 1 setup | 1 min |
+| 3 | `every_slice` +Z path unchanged | a sample, 3 slices | 15 min |
+| 4 | Autofocus: WD and time per run (open questions 3, 9) | FIB-only sample, 20 slices | 1 h |
+| 5 | Alignment: iterations, restore on failure (decision 35) | fiducial, reference image | 30 min |
+| 6 | FIB pattern placement under `never` (decisions 36, 39) | sample you can mill | 30 min |
+| 7 | EBSD scan-box frame and slope (open question 2) | EBSD sample, EDAX software | 1 h |
+| 8 | Stage Y move direction for `Y-` and `Y+` (decision 43) | a sample, 3 slices | 15 min |
+
+## Check 1: the hardware test tier
+
+Prepare the microscope as in [Running Hardware Tests](../installation/running_tests.md). Then run:
+
+```sh
+python -m pytest tests -m "hardware or laser_hardware" -o tmp_path_retention_policy=failed
+```
+
+Paste back the last line (the counts), and the name of any failure.
+Before Block 6, the machine ran the tier through `scripts/local_ci.py`, which also passes `-x`. Either route stops at the first failure.
+
+## Check 2: beam-shift limits
+
+This settles [open question 8](status.md). It reads two numbers and moves nothing.
+
+```sh
+python -m pytest tests/test_factory.py -k "test_hardware_limit_is_tens_of_microns" -s -o tmp_path_retention_policy=failed
+```
+
+Paste back the line that starts `beam_shift limits:`.
+Expected, as you reported: about ±50 µm for the electron beam and about ±25 µm for the ion beam. The simulator reads ±1,000,000 µm.
+A value near these means `alignment.max_beam_shift_um: null` is a real limit on the microscope. A value near 1,000,000 µm means the property reads the simulator default, and `null` sets no limit.
+
+## Check 3: the +Z laser path is unchanged
+
+The +Z stage math is hardware-verified, and Blocks 3 and 6 routed stage moves through `stage.stage_slice_number`.
+This check confirms that `every_slice` moves the stage to the same positions as before.
+
+1. Take a config you have already run on hardware. Set `config_file_version: 1.3` and `general.stage_update_mode: every_slice` (or leave the key out).
+2. Set `max_slice_num: 3`. Run it from the [GUI](../gui/index.html).
+3. Dump the logged positions:
+
+```python
+import h5py
+
+with h5py.File("<exp_dir>/<h5_log_name>.h5", "r") as f:
+    for name in f:
+        if name[:2].isdigit():  # step groups look like "01_image_test"
+            for dataset in ("Position Before", "Position After"):
+                for row in f[f"{name}/{dataset}"][()]:
+                    print(name, dataset, int(row["Slice"]), row["X"], row["Y"], row["Z"], row["T"], row["R"])
+```
+
+Paste back the output. Compare the Z column with the same slices from an older log of the same file: each slice should differ by the same amount as before.
+Without an older log, use the formula in `stage.target_position`. For slice $n$ the stage Z equals the slice 1 value plus $(n-1)\,t\cos\varphi$ (always positive). The stage Y moves by $(n-1)\,t\sin\varphi$, with the direction set by the step's `rotation_side`. Here $\varphi$ is `pre_tilt_deg` and $t$ is `slice_thickness_um`. Slices 1 to 3 are enough.
+
+## Check 4: autofocus on the cut face
+
+This settles open questions 3 (the factor $k$) and 9 (does `sobel_bounded` match the minimum working example).
+
+The predicted slope follows the general `sectioning_axis` (see the [design page](stage_update_design.md#which-way-the-cut-face-recedes)). For `Y-` or `Y+` it is $\lvert\sin T\rvert$, with `pre_tilt_deg` 0. For `Z` it is $\lvert\cos(s\varphi + T)\rvert$.
+The `Y-` value is the one with a hardware sign check behind it. The `Z` value is computed from the same geometry and has not been measured, so run this check once with each axis if you use both.
+A ratio near $\tan T$ or its inverse points to the wrong face, not to a bad factor.
+
+Use a sample with the electron beam able to see the cut face (the EBSD position is fine).
+Write a `never` config with `sectioning_axis: Y-`, `pre_tilt_deg: 0.0`, and an **image** step at that position, `autofocus.enabled: true`, `method: sobel_bounded`, `wd_guess: nominal_plus_advance`, and `wd_change_per_advance: null`. Set `max_slice_num: 20`.
+Run it from the GUI and let it finish.
+
+Then compare the logged WD with the predicted slope:
+
+```sh
+python -m pytribeam.check autofocus <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Y+|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill>
+```
+
+Paste back the whole printout (6 lines).
+Also paste back the time one autofocus run takes. The code prints no elapsed time, so time one slice with a stopwatch from the line `Autofocus (sobel_bounded): guess ...` to the line `Autofocus: search ...`. The code predicts about 42 s for 15 evaluations. That figure comes from the code, not from a measurement.
+
+How to read it:
+- `|measured| / predicted` near 1.000: the geometry of decision 18 holds.
+- A ratio near 0.5 or 2: the factor is wrong by that amount. Do not run a long experiment until it is understood.
+- `worst miss of the line` above 0.05 µm per slice of WD noise: autofocus is not stable enough to trust over many slices. Raise `tolerance_um` or inspect the images.
+- `On Boundary`: read the `Autofocus` rows with the snippet below. A row with `On Boundary` equal to 1 means the search ended at the edge of its window.
+
+```python
+import h5py
+
+with h5py.File("<exp_dir>/<h5_log_name>.h5", "r") as f:
+    for row in f["<NN>_<step name>/Autofocus"][()]:
+        print(int(row["Slice"]), row["Guess WD"], row["Search WD"], row["WD"], row["Window Shifts"], row["On Boundary"])
+```
+
+Also run the same file with `wd_guess: previous_plus_advance` for 10 slices, and paste back the printout. This checks that the h5 read-back works on the microscope.
+
+## Check 5: alignment
+
+This confirms the loop converges, and that a failed run restores the beam shift (decision 35).
+
+**5a, convergence.** Take a reference image and crop a fiducial patch (see the [alignment guide](../config_file/steps/general/index.html#alignment)).
+Run a `never` config with alignment enabled on an image step, `use_beam_shift: true`, `max_iterations: 3`, for 5 slices.
+Paste back the `Alignment` rows:
+
+```python
+import h5py
+
+with h5py.File("<exp_dir>/<h5_log_name>.h5", "r") as f:
+    for row in f["<NN>_<step name>/Alignment"][()]:
+        print(int(row["Slice"]), int(row["Iterations"]), row["Status"], row["Score"], row["Residual"], row["Beam Shift X"], row["Beam Shift Y"])
+```
+
+Expected: `Status` of `converged` and 2 to 3 `Iterations`, as in the first FIB-only runs.
+
+**5b, restore on failure.** Read the beam shift in the microscope UI. Then rerun with `match_threshold: 0.999`, which no real image reaches. The run must stop on slice 1 with a `low_score` error.
+Read the beam shift again. It must equal the value before the run. Paste back both readings.
+A `low_score` run writes no correction, so it restores nothing. To exercise the restore itself, set `max_pixel_shift: 0.0` and `max_iterations: 2`. The run ends `not_converged` after one correction, and the beam shift must return to its starting value.
+
+## Check 6: FIB pattern placement under `never`
+
+This confirms decisions 36 and 39 on the new loop: the pattern advances by $(n-1)\,t$ and the residual sign places it.
+**This check mills.** Use a sample you can lose, and a pattern that is shallow (`depth_um` of 0.1 or less).
+
+Write a `never` config with one **fib** step, a rectangle pattern, `advance: {axis: y, sign: 1}`, and alignment with `use_pattern_shift: true`. Set `max_slice_num: 5` and `slice_thickness_um` large enough to see in the ion image (for example 1.0).
+After the run, read the ion images in `<exp_dir>/<step name>/` (one per slice) and measure the distance between the milled rectangles.
+Paste back the five images, or the five measured centers. Each center should move 1.0 µm from the last along the advance axis, to within the alignment residual.
+
+The run prints one line per slice: `FIB pattern center for slice N: (x, y) um -> (x, y) um`. Paste back those lines too.
+
+## Check 7: the EBSD scan box
+
+This settles [open question 2](status.md). The derivation and the two checks are on the [design page](stage_update_design.md#ebsd-scan-box-shift).
+The slice loop leaves the scan box fixed today. These checks measure what a correction would have to do.
+
+**7a, image-plane slope.** At the EBSD stage position, run a `never` config with `sectioning_axis: Y-` and `pre_tilt_deg: 0.0`, and an **image** step, alignment enabled with `use_beam_shift: false` (measure only), and a fiducial on the cut face. Set `max_slice_num: 20`, with `slice_thickness_um` as in your EBSD run. `Y-` requires `pre_tilt_deg: 0.0`, so use the EBSD stage tilt $T$ and no pre-tilt. A FIB step cuts the face between images, so include one.
+
+```sh
+python -m pytribeam.check alignment <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Y+|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill> --thickness-um <t> --hfw-mm <hfw> --width-px <width>
+```
+
+Paste back the printout. Expected for `Y-` at $T = 20°$ (face normal 70° from the beam): predicted 0.9397, so a measured magnitude near 0.94.
+The sign of the slope is the image direction. Record it. Run once with `--axis x` too: the slope should be near 0.
+
+Use a second fiducial on the top surface. If it also moves, the stage drifts, and the drift must come out of the face number.
+
+**7b, the EDAX frame.** With the EDAX software open and the electron image live, set the scan box through the existing socket commands with `y_start_um` of 0, then of 10.
+Read where EDAX draws the box. If it moves 10 µm in the image, EDAX uses the image frame, and the image-plane shift from 7a is the number to use. If it moves 3.4 µm (10 × sin 20°), EDAX applies its own tilt correction, and the 7a number must be divided by $\lvert a_Z\rvert = \sin 20°$ for `Y-` at $T = 20°$.
+Paste back both readings, the image origin, and the direction of +y.
+
+Until both come back, the EBSD scan box stays fixed in `never` mode.
+
+## Check 8: stage Y move for `Y-` and `Y+`
+
+This settles the direction of the stage Y move for a thick cut with `stage_update_mode: every_slice` (decision 43). The code adds $-s\,S_n$ to the stage Y for `Y-` and $+s\,S_n$ for `Y+`, with $s = +1$ for `fsl_mill` and $s = -1$ for `fib_mill`. The `Y-` sign comes from the minimum working example. The `Y+` sign is the mirror image and has never run.
+
+Use a sample you can lose. Write a config with `sectioning_axis: Y-`, `pre_tilt_deg: 0.0`, `stage_update_mode: every_slice`, `slice_thickness_um: 10` or more, and `max_slice_num: 3`. Use an **image** step only, so nothing mills.
+Run it from the GUI, then dump the logged positions with the snippet from check 3.
+Expected: X, Z, R, and T stay at the initial values. Y changes by $10\,\text{µm}$ per slice, to lower Y for `fsl_mill` and to higher Y for `fib_mill`.
+Repeat once with `Y+`. The Y change must have the opposite sign.
+
+Paste back both printouts. If a sign differs from the expectation, do not run a long experiment. The sign lives in `advance.y_move_um`.
+

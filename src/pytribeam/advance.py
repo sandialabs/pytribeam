@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from enum import Enum
-from typing import Any, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Dict, NamedTuple, Optional, Sequence, Tuple
 
 __all__ = [
     "StageUpdateMode",
@@ -37,7 +37,14 @@ __all__ = [
     "pattern_offset_um",
     "pattern_offset_add",
     "mode_warning_compose",
+    "SectioningAxis",
+    "cut_axis_check",
+    "mode_support_check",
+    "y_move_um",
     "wd_change_per_advance",
+    "scan_box_shift_um",
+    "LineFit",
+    "line_fit",
     "stage_update_parse",
     "pattern_advance_parse",
 ]
@@ -290,28 +297,135 @@ def _thickness_check(*, slice_thickness_um: float) -> None:
         )
 
 
-def wd_change_per_advance(
+class SectioningAxis(Enum):
+    """The sectioning direction. The one definition; `types` re-exports it.
+
+    The slice loop supports ``Z`` and the two Y directions. ``Z`` is laser-style
+    sectioning: the stage Z move (with its Y part for a pre-tilted sample)
+    brings the cut face back, so the face recedes along the top-surface normal.
+    ``Y_POS`` and ``Y_NEG`` are zero-pre-tilt sectioning: the face recedes along
+    stage +Y or -Y. ``X_POS`` and ``X_NEG`` are parsed and rejected as not
+    implemented. ``FIB_SS`` is a retired name that every version rejects.
+    """
+
+    X_POS = "X+"
+    X_NEG = "X-"
+    Y_POS = "Y+"
+    Y_NEG = "Y-"
+    Z = "Z"
+    FIB_SS = "FIB_SS"
+
+
+def cut_axis_check(
     *,
+    axis_value: str,
+    pre_tilt_deg: float,
+) -> SectioningAxis:
+    """Validate ``sectioning_axis`` against the pre-tilt.
+
+    Returns the :class:`SectioningAxis`. The rules (user, 2026-12-04):
+
+    - ``Z`` supports any pre-tilt. It is the verified laser path.
+    - ``Y+`` and ``Y-`` need zero pre-tilt. A pre-tilted Y cut would also need a
+      Z move, which is not wanted for thin slices. Every ``stage_update_mode``
+      is allowed; the stage part of the advance moves Y (:func:`y_move_um`).
+    - ``X+`` and ``X-`` are not implemented.
+
+    Every rule raises ``ValueError`` here, at validation, so no run starts with
+    an unsupported combination.
+    """
+
+    if axis_value in ("X+", "X-"):
+        raise ValueError(
+            f"sectioning_axis '{axis_value}' is not implemented. Use 'Z', 'Y+', "
+            "or 'Y-'."
+        )
+    try:
+        axis = SectioningAxis(axis_value)
+    except ValueError:
+        axis = None
+    if axis not in (SectioningAxis.Z, SectioningAxis.Y_POS, SectioningAxis.Y_NEG):
+        raise ValueError(
+            f"Unsupported sectioning_axis {axis_value!r}. Use 'Z', 'Y+', or 'Y-'."
+        )
+    if axis is not SectioningAxis.Z and pre_tilt_deg != 0.0:
+        raise ValueError(
+            f"sectioning_axis '{axis.value}' needs pre_tilt_deg 0.0, but "
+            f"{pre_tilt_deg!r} was provided. A pre-tilted Y cut would also need a "
+            "Z move. Use sectioning_axis 'Z' for a pre-tilted sample."
+        )
+    return axis
+
+
+def mode_support_check(*, mode: StageUpdateMode) -> None:
+    """Raise ``ValueError`` for a ``stage_update_mode`` that cannot run yet.
+
+    ``interval`` parses and has tested advance math, but its stage moves have
+    no hardware check. Rejecting it at validation keeps a run from stopping at
+    the first stage move.
+    """
+
+    if mode is StageUpdateMode.INTERVAL:
+        raise ValueError(
+            "stage_update_mode 'interval' is not supported yet. Use 'every_slice' "
+            "or 'never'."
+        )
+
+
+def y_move_um(
+    *,
+    sectioning_axis: SectioningAxis,
+    rotation_side_sign: int,
+    stage_um: float,
+) -> float:
+    """Return the stage Y move, in microns, for a ``Y+`` or ``Y-`` cut.
+
+    ``stage_um`` is the stage part ``S_n`` of the advance. ``rotation_side_sign``
+    is ``s``: +1 for ``fsl_mill``, -1 for ``fib_mill``. The move in stage
+    coordinates is ``-s * S_n`` for ``Y-`` and ``+s * S_n`` for ``Y+``. The
+    ``Y-`` signs come from the minimum working example's ``stage.target_position``
+    (``fsl_mill`` subtracts, ``fib_mill`` adds); ``Y+`` is the mirror image and
+    has no hardware check. Rotating the stage 180 degrees flips the stage Y
+    axis against the chamber, so ``s`` flips the move.
+    """
+
+    if sectioning_axis is SectioningAxis.Y_NEG:
+        direction = -1.0
+    elif sectioning_axis is SectioningAxis.Y_POS:
+        direction = 1.0
+    else:
+        raise ValueError(
+            f"y_move_um needs a Y cut, but sectioning_axis is {sectioning_axis!r}."
+        )
+    if rotation_side_sign not in (-1, 1):
+        raise ValueError(
+            f"rotation_side_sign must be 1 or -1, but {rotation_side_sign!r} "
+            "was provided."
+        )
+    return direction * rotation_side_sign * stage_um
+
+
+def _face_normal_chamber(
+    *,
+    sectioning_axis: SectioningAxis,
     pre_tilt_deg: float,
     stage_tilt_deg: float,
     rotation_side_sign: int,
-) -> float:
-    """Return k, the electron-beam WD change per unit advance of a FIB cut face.
+) -> Tuple[float, float, float]:
+    """Return the unit direction the cut face recedes, in the chamber frame.
 
-    The cut face is perpendicular to the sample top surface, and its normal
-    lies in the plane perpendicular to the tilt axis X (the trench runs along
-    X). The top-surface normal makes the signed angle
-    ``alpha = rotation_side_sign * pre_tilt_deg + stage_tilt_deg`` with +Z,
-    measured toward -Y, so ``k = |sin(alpha)|``.
+    The chamber frame has +X out of the door, +Y toward the laser, and +Z
+    toward the electron column. A stage vector ``(0, y, z)`` at tilt ``T``
+    maps to ``(0, y cos T - z sin T, y sin T + z cos T)`` (the tilt is a
+    right-hand rotation about +X).
 
-    ``rotation_side_sign`` is +1 for ``fsl_mill`` and -1 for ``fib_mill``,
-    the same sign the verified +Z stage move uses for Y.
-
-    k is never negative: the electron beam sees the cut face only from the
-    open trench side, so the face always recedes away from the beam and the
-    working distance grows. The user confirmed this sign on hardware
-    (2026-12-03). The derivation is on the guide page
-    ``dev/stage_update_design.md``. Units: degrees in, mm per mm out.
+    - ``Z``: the top-surface normal. In the stage frame it is
+      ``(0, -s sin(phi), cos(phi))``, the direction of the verified +Z stage
+      move. In the chamber frame it makes the signed angle
+      ``alpha = s * phi + T`` with +Z, so it is ``(0, -sin(alpha), cos(alpha))``.
+    - ``Y_POS`` and ``Y_NEG``: stage ``+Y`` or ``-Y``. They need zero pre-tilt,
+      because a pre-tilted Y cut would also need a Z move. The rotation side
+      does not enter.
     """
 
     for name, value in (
@@ -320,14 +434,147 @@ def wd_change_per_advance(
     ):
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             raise ValueError(f"{name} must be a number, but {value!r} was provided.")
-    s = rotation_side_sign
-    if not isinstance(s, int) or isinstance(s, bool) or s not in (1, -1):
-        raise ValueError(
-            f"rotation_side_sign must be 1 (fsl_mill) or -1 (fib_mill), but "
-            f"{s!r} was provided."
+    if not isinstance(sectioning_axis, SectioningAxis):
+        raise TypeError(
+            f"sectioning_axis must be a SectioningAxis, not {type(sectioning_axis)}."
         )
-    alpha_rad = math.radians(s * pre_tilt_deg + stage_tilt_deg)
-    return abs(math.sin(alpha_rad))
+    if sectioning_axis not in (
+        SectioningAxis.Z,
+        SectioningAxis.Y_POS,
+        SectioningAxis.Y_NEG,
+    ):
+        raise ValueError(
+            f"sectioning_axis '{sectioning_axis.value}' has no cut-face geometry. "
+            "Use 'Z', 'Y+', or 'Y-'."
+        )
+    tilt_rad = math.radians(stage_tilt_deg)
+    if sectioning_axis is SectioningAxis.Z:
+        s = rotation_side_sign
+        if not isinstance(s, int) or isinstance(s, bool) or s not in (1, -1):
+            raise ValueError(
+                f"rotation_side_sign must be 1 (fsl_mill) or -1 (fib_mill), but "
+                f"{s!r} was provided."
+            )
+        alpha_rad = math.radians(s * pre_tilt_deg + stage_tilt_deg)
+        return (0.0, -math.sin(alpha_rad), math.cos(alpha_rad))
+    if pre_tilt_deg != 0.0:
+        raise ValueError(
+            f"sectioning_axis '{sectioning_axis.value}' needs pre_tilt_deg 0.0, "
+            f"but {pre_tilt_deg!r} was provided. A pre-tilted Y cut would also "
+            "need a Z move. Use sectioning_axis 'Z' for a pre-tilted sample."
+        )
+    sign = 1.0 if sectioning_axis is SectioningAxis.Y_POS else -1.0
+    return (0.0, sign * math.cos(tilt_rad), sign * math.sin(tilt_rad))
+
+
+def wd_change_per_advance(
+    *,
+    sectioning_axis: SectioningAxis,
+    pre_tilt_deg: float,
+    stage_tilt_deg: float,
+    rotation_side_sign: int = 1,
+) -> float:
+    """Return k, the electron-beam WD change per unit advance of the cut face.
+
+    ``k = |a . b|``, where ``a`` is the direction the face recedes
+    (:func:`_face_normal_chamber`) and ``b = (0, 0, -1)`` is the electron beam.
+
+    - ``Z``: ``k = |cos(alpha)|`` with ``alpha = s * pre_tilt_deg + stage_tilt_deg``.
+    - ``Y_POS``, ``Y_NEG`` (``pre_tilt_deg`` must be 0): ``k = |sin(stage_tilt_deg)|``.
+
+    ``rotation_side_sign`` is +1 for ``fsl_mill`` and -1 for ``fib_mill``, the
+    sign the verified +Z stage move uses for Y. It matters only for ``Z``.
+
+    k is never negative: the electron beam sees the cut face only from the open
+    trench side, so the face recedes away from the beam and the working distance
+    grows. The user confirmed this sign on hardware for a FIB-only cut
+    (2026-12-03). The Z-axis value follows from the same geometry and has not
+    been measured. The derivation is on ``dev/stage_update_design.md``.
+    Units: degrees in, mm per mm out.
+    """
+
+    face = _face_normal_chamber(
+        sectioning_axis=sectioning_axis,
+        pre_tilt_deg=pre_tilt_deg,
+        stage_tilt_deg=stage_tilt_deg,
+        rotation_side_sign=rotation_side_sign,
+    )
+    return abs(face[2])
+
+
+def scan_box_shift_um(
+    *,
+    beam_advance_um: float,
+    sectioning_axis: SectioningAxis,
+    pre_tilt_deg: float,
+    stage_tilt_deg: float,
+    rotation_side_sign: int = 1,
+) -> float:
+    """Return how far the cut face's top edge moves in the electron image, in um.
+
+    The face recedes ``beam_advance_um`` along ``a`` (:func:`_face_normal_chamber`).
+    The image shows the component perpendicular to the electron beam, with no
+    tilt correction (user, 2026-12-04: the EBSD step is viewed uncorrected). With
+    zero scan rotation that component is along chamber Y, so the shift is
+    ``B * |a_Y|``. The result is a magnitude. The sign is not derived yet
+    (design page, EBSD scan-box shift, check A).
+
+    UNVERIFIED on hardware: the sign, and that EDAX places its scan box in this
+    image frame (hardware check 7b). Nothing calls this function in the slice
+    loop yet.
+
+    Raises ``ValueError`` when ``beam_advance_um`` is negative.
+    """
+
+    if (
+        not isinstance(beam_advance_um, (int, float))
+        or isinstance(beam_advance_um, bool)
+        or beam_advance_um < 0
+    ):
+        raise ValueError(
+            f"beam_advance_um must be a number of 0 or greater, but "
+            f"{beam_advance_um!r} was provided."
+        )
+    face = _face_normal_chamber(
+        sectioning_axis=sectioning_axis,
+        pre_tilt_deg=pre_tilt_deg,
+        stage_tilt_deg=stage_tilt_deg,
+        rotation_side_sign=rotation_side_sign,
+    )
+    return beam_advance_um * abs(face[1])
+
+
+class LineFit(NamedTuple):
+    """Least-squares line ``y = slope * x + intercept`` and its worst miss."""
+
+    slope: float
+    intercept: float
+    max_abs_residual: float
+
+
+def line_fit(*, x: Sequence[float], y: Sequence[float]) -> LineFit:
+    """Fit ``y`` against ``x`` by ordinary least squares.
+
+    The hardware check scripts use it to turn logged rows into one number:
+    the slope of autofocus WD against beam advance (compare ``k``), and of
+    the alignment residual against beam advance (compare ``|cos(alpha)|``).
+    Needs at least 2 points and 2 distinct ``x`` values.
+    """
+
+    if len(x) != len(y):
+        raise ValueError(f"x has {len(x)} points but y has {len(y)}.")
+    count = len(x)
+    if count < 2:
+        raise ValueError(f"A line fit needs at least 2 points, but got {count}.")
+    mean_x = math.fsum(x) / count
+    mean_y = math.fsum(y) / count
+    spread_x = math.fsum((xi - mean_x) ** 2 for xi in x)
+    if spread_x == 0.0:
+        raise ValueError("A line fit needs at least 2 distinct x values.")
+    slope = math.fsum((xi - mean_x) * (yi - mean_y) for xi, yi in zip(x, y)) / spread_x
+    intercept = mean_y - slope * mean_x
+    worst = max(abs(yi - (slope * xi + intercept)) for xi, yi in zip(x, y))
+    return LineFit(slope=slope, intercept=intercept, max_abs_residual=worst)
 
 
 # --- YAML configuration (config_file_version 1.3) ---------------------------

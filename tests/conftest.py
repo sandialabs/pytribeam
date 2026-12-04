@@ -175,6 +175,27 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_laser_hardware)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Stop the session after the first failed hardware test.
+
+    A failed hardware test may leave the stage, a beam, or a detector in an
+    unexpected state, and the next test would start from there. The session
+    stops after the failing test's teardown, with no `-x` flag needed.
+    The stage is not moved back: the user checks it before another run.
+    """
+    outcome = yield
+    report = outcome.get_result()
+    is_hardware = item.get_closest_marker("hardware") or item.get_closest_marker(
+        "laser_hardware"
+    )
+    if report.failed and is_hardware:
+        item.session.shouldstop = (
+            f"hardware test failed: {item.nodeid}. Stopping so no later test "
+            "starts from an unknown hardware state."
+        )
+
+
 # ----------------------------------------------------------------------
 # YAML config builders
 # ----------------------------------------------------------------------

@@ -68,9 +68,9 @@ This reproduces `nominal_fib_pattern_advance_um` (workflow_fib_ss.py:743) in `ne
 
 ## Cut-face incidence angle
 
-The autofocus guess (`wd_change_per_advance`, $k$) and any EBSD scan-box shift both depend on the angle $\theta$ between the electron beam and the receding cut face.
-In FIB-only runs, the stage often cannot turn the face toward the electron beam, so $\theta$ must come from the pre-tilt, the step's stage tilt, and its rotation side.
-This section derives $\theta$. The user confirmed assumptions 1 to 3 and the sign (2026-12-03). The $|k|$ values have not been measured against logged autofocus results.
+The autofocus guess (`wd_change_per_advance`, $k$) and any EBSD scan-box shift both depend on the direction $\hat a$ the cut face recedes, relative to the electron beam $\hat b$.
+$\hat a$ follows the general `sectioning_axis` (user, 2026-12-04), and the stage tilt $T$ turns it relative to the beam.
+This section derives $\hat a$ for each axis. The sign of $k$ is confirmed on hardware for a `-Y` cut. The $|k|$ values have not been measured against logged autofocus results.
 
 ### Frames and anchors
 
@@ -97,39 +97,70 @@ A numerical check reproduces the three cases on the reference-frame page:
 
 The laser travels along $(0, -\sin 60°, -\cos 60°)$, from the +Y side at 60° to the electron column.
 
-### FIB-only cut face
+### Which way the cut face recedes
 
-Assumptions (confirmed by the user, 2026-12-03):
+The face direction $\hat a$ follows the general `sectioning_axis`. The user set this rule on 2026-12-04: the axis names the direction, and its pure form assumes zero pre-tilt. `Z` is the one axis that supports a pre-tilt, because the verified stage move already combines Z and Y for it. A pre-tilted Y cut would need a Z move too, which is not built.
 
-1. The ion column sits 52° from the electron column, on the −Y side, so the ion beam travels along $(0, \sin 52°, -\cos 52°)$.
-   Normal incidence needs $\alpha = 52°$. For $\varphi = 36°$ this is `fsl_mill` with $T = 16°$. `fib_mill` would need $T = 88°$, beyond the stage range.
-2. The cut face is perpendicular to the top surface. Its normal (the advance direction $\hat{a}$) lies in the top surface and in the plane perpendicular to the tilt axis X. In other words, the trench runs along X, and the pattern advances along the FIB image y axis with zero scan rotation.
-3. Steps differ in R only by 0° or 180° (the two rotation sides). Other R values would turn $\hat{a}$ out of the YZ plane, and the model does not cover them.
+| `sectioning_axis` | Pre-tilt | $\hat a$ in the chamber frame | $k = \lvert\hat a\cdot\hat b\rvert$ | In-image component $\lvert a_Y\rvert$ |
+|---|---|---|---|---|
+| `Z` | any, with `rotation_side` | $(0, -\sin\alpha, \cos\alpha)$, the top-surface normal | $\lvert\cos\alpha\rvert$ | $\lvert\sin\alpha\rvert$ |
+| `Y+`, `Y-` | 0 | $\pm(0, \cos T, \sin T)$, stage $\pm Y$ | $\lvert\sin T\rvert$ | $\lvert\cos T\rvert$ |
+| `X+`, `X-` | not implemented | | | |
 
-Under these assumptions, $\hat{a} = \sigma\,(0, \cos\alpha, \sin\alpha)$ in the chamber frame. $\sigma = \pm 1$ says which way the material is removed. For an imaging step at tilt $T_\text{img}$ with rotation side $s_\text{img}$, let $\alpha = s_\text{img}\varphi + T_\text{img}$. Then
+Here $\alpha = s\varphi + T$, and $\hat b = (0, 0, -1)$ is the electron beam. For `Z`, $\hat a$ is the direction of the verified +Z stage move, which is why $\alpha$ carries $s\varphi$. For `Y±` the stage Y axis tilts with T, so it points along $(0, \cos T, \sin T)$ in the chamber frame.
 
-$$ k = \hat{a}\cdot\hat{b} = -\sigma \sin\alpha, \qquad \text{in-image component} = |\cos\alpha| . $$
+The two faces are perpendicular, so at the same angle the factors swap. At $\alpha = T = 20°$: `Z` gives $k = 0.940$ and an in-image component of 0.342, and `Y-` gives $k = 0.342$ and 0.940. The EBSD setup (face normal 70° from the beam) is the `Y-` row at $T = 20°$.
 
-Example values for $\varphi = 36°$, `fsl_mill` (numerical check):
+**Earlier draft, withdrawn (2026-12-04).** The first derivation assumed one face for every file: normal in the top surface, perpendicular to X. It used $k = \lvert\sin\alpha\rvert$ for all axes. That is a third case, the in-surface direction of a pre-tilted sample, $(0, s\cos\varphi, \sin\varphi)$ in the stage frame. It coincides with `Y±` only at zero pre-tilt, and it is not a sectioning axis the code supports. The user's `-Y` runs used zero pre-tilt, so they never tested it.
+The hardware measurement (WD grows over slices) was a `-Y` cut, so it supports the `Y±` row. The `Z` row follows from the same geometry and has not been measured.
 
-| Imaging tilt $T$ | $\alpha$ | $\lvert k \rvert$ (WD change per unit advance) | In-image shift per unit advance |
-|---|---|---|---|
-| 16° (the FIB position) | 52° | 0.788 | 0.616 |
-| 0° | 36° | 0.588 | 0.809 |
-| 54° | 90° | 1.000 | 0.000 |
+Numerical check (independent of the formulas): the stage-frame vector $(0, -s\sin\varphi, \cos\varphi)$ mapped through the tilt $T$ gives $a_Z = \cos(s\varphi + T)$ in all 4 cases tried ($\varphi = 36°, T = 16°, s = \pm 1$; $\varphi = 0°, T = 20°$; $\varphi = 36°, T = -36°$).
 
-For the EBSD setup, the face normal sits 70° from the beam, so $|\sin\alpha| = \cos 70°$. That gives $|k| = 0.342$ and an in-image shift of $0.940$ per unit advance.
+Assumptions (user-confirmed unless marked):
+
+1. The ion column sits 52° from the electron column, on the −Y side. A normal-incidence FIB step needs $\alpha = 52°$.
+2. Steps differ in R only by 0° or 180° (the two rotation sides). Other R values would turn $\hat a$ out of the YZ plane. *Agent addition, not yet confirmed.*
+3. The scan rotation is zero, so the image vertical is chamber Y. *Agent addition.*
 
 ### Sign of $k$
 
 $k > 0$ whenever the electron beam can see the cut face. The beam sees the face only from the open trench side, so removing material moves the face away from the beam and the WD grows.
-The user measured this on hardware: with fixed stage positions, the electron-beam autofocus WD increases over slices (2026-12-03).
-So $k = |\sin\alpha|$, implemented as `advance.wd_change_per_advance(*, pre_tilt_deg, stage_tilt_deg, rotation_side_sign)`.
-When $\alpha$ is near 0°, the top surface faces the beam, the cut face is edge-on, and $k \to 0$.
+The user measured this on hardware for a `-Y` cut: with fixed stage positions, the electron-beam autofocus WD increases over slices (2026-12-03).
+It is implemented as `advance.wd_change_per_advance(*, sectioning_axis, pre_tilt_deg, stage_tilt_deg, rotation_side_sign)`.
+When $\hat a\cdot\hat b$ is near 0, the cut face is edge-on to the beam and $k \to 0$.
+
+### EBSD scan-box shift
+
+**Status: derived, not wired in, not measured.** `advance.scan_box_shift_um` returns the image-plane magnitude below. The user views the EBSD step without tilt correction, so the image plane is the frame to use (2026-12-04). The sign of the shift, and that EDAX places its box in this frame, need hardware (checks 7a and 7b on the [hardware checks page](hardware_checks.md)). Nothing in the slice loop calls the function yet.
+
+Before slice $n$ the cut face has receded by $B_n$ along $\hat a$, the beam-side advance. The drift exists only for the beam-side part. With `every_slice` the stage move cancels it ($B_n = 0$), with `never` it is the whole advance, and with `interval` it is the remainder since the last stage move.
+
+The scan box is anchored to the top edge of the face, where the face meets the top surface. That edge moves with the face, $B_n$ along $\hat a$. The image shows the component of that move perpendicular to the beam:
+
+$$\text{shift} = B_n\,\lvert a_Y\rvert$$
+
+That component lies along chamber Y, the image vertical at zero scan rotation. The shift along X is zero.
+
+A tilt-corrected image would show a larger number, $B_n\lvert a_Y\rvert/\lvert a_Z\rvert$. The correction factor assumes a distance inside the viewed plane, and the edge moves along the face normal, out of that plane. The factor is therefore doubtful, and the code does not compute it (user and agent, 2026-12-04).
+
+For the `Y-` cut at the EBSD setup ($T = 20°$), with $t = 0.05$ µm:
+
+| Slice $n$ | $B_n$ (µm) | Image-plane shift (µm) |
+|---|---|---|
+| 101 | 5.0 | 4.70 |
+| 1001 | 50.0 | 46.98 |
+
+For a `Z` face at $\alpha = 20°$ the same 50 µm advance gives 17.1 µm, a factor of 2.75 below the `Y-` value above, so the axis matters.
+
+**Hardware checks (not run).** Each needs the EBSD stage position.
+
+- **Check 7a, image-plane shift per advance.** Run a `never` file with an image step at the EBSD position. The step enables alignment with `use_beam_shift: false`, so it only measures. Each slice logs the fiducial's shift in pixels to the `Alignment` dataset. Fit the shift against $B_n$. The slope in µm per µm should match $\lvert a_Y\rvert$ (0.940 for `Y-` at $T = 20°$). The sign of the slope gives the image direction. Use a fiducial on the face and one on the top surface. If the top-surface fiducial moves, the stage drifts, and the drift is separate from the recession.
+- **Check 7b, the EDAX frame.** Set a scan box with known `y_start_um` and `y_size_um` through the existing socket commands, and read where EDAX draws it on the live electron image. Move `y_start_um` by 10 µm. If the box moves 10 µm in the image, EDAX uses the image frame and the image-plane shift applies. If it moves $10\,\lvert a_Z\rvert$ = 3.4 µm, EDAX applies its own tilt correction, and the shift must be divided by $\lvert a_Z\rvert$ for the box. Also record the origin and the sign of +y.
+
+Checks 7a and 7b together confirm the frame and fix the sign. Until then the slice loop leaves the scan box fixed, and the pre-flight check warns about nothing for EBSD steps (decision 34).
 
 ### Not yet determined
 
-- **The in-image direction**, and how tilt correction foreshortens it. This is needed for the EBSD scan box.
 - **The 52° column angle.** It is an instrument fact the user supplied, not a value in the code. `constants.py` has no column angles.
 
 ## Sign conventions
@@ -283,10 +314,11 @@ The guide pages are now the specification for every key, default, and error:
   - `advance.interval_slices(*, slice_thickness_um, interval_um) -> int` returns $k$. It rejects an interval that is not a whole multiple within a relative tolerance of $10^{-9}$, which absorbs YAML float rounding (0.3 / 0.1 = 2.9999999999999996).
   - `advance.split(*, slice_number, slice_thickness_um, mode, interval_um=None) -> AdvanceSplit`.
   - `advance.pattern_offset_um(*, advance_split, slice_thickness_um, pattern_advance) -> PatternOffset`, the nominal offset without the alignment residual.
-  - `advance.wd_change_per_advance(*, pre_tilt_deg, stage_tilt_deg, rotation_side_sign) -> float`, $k = |\sin(s\varphi + T)|$.
+  - `advance.wd_change_per_advance(*, sectioning_axis, pre_tilt_deg, stage_tilt_deg, rotation_side_sign=1) -> float`, $k = |\hat a\cdot\hat b|$. `advance.CutAxis` and `advance.cut_axis_check(*, axis_value, pre_tilt_deg, mode)` validate the axis rules.
   - **Block 3:** `advance.stage_update_parse(*, mode_value, interval_um, slice_thickness_um)` and `advance.pattern_advance_parse(*, settings, mode, pattern_is_box, step_name)`, the strict YAML parsers for the general keys and `mill.pattern.advance`.
   - **Block 3:** `advance.stage_slice_number(*, slice_number, slice_thickness_um, mode, interval_um=None) -> int` returns $m = S_n/t + 1$. `stage.stage_slice_number(*, slice_number, general_settings)` passes $m$ to the unchanged `stage.target_position`, so `every_slice` keeps $m = n$ and `never` uses $m = 1$. It raises `NotImplementedError` for `interval`. `stage.step_start_position` and the GUI stage-move planner call it.
   - **Block 6:** wired in. `workflow.pattern_offset_compute` calls `pattern_offset_um`, then `advance.pattern_offset_add(*, nominal, residual)` adds the alignment residual. `test_advance.py` still checks the offset against a copy of the deleted `nominal_fib_pattern_advance_um` for slices 1 to 50.
+  - **EBSD derivation:** `advance.scan_box_shift_um(*, beam_advance_um, sectioning_axis, pre_tilt_deg, stage_tilt_deg, rotation_side_sign=1) -> float` (the image-plane shift in µm) and `advance.line_fit(*, x, y) -> LineFit`. Neither is wired into the slice loop.
   - **Block 6:** `advance.mode_warning_compose(*, mode, step_name, step_type) -> Optional[str]` returns the pre-flight warning. Only laser steps warn, and only when the stage does not follow the advance (decision 34).
 - `autofocus.py` (new; **parser built in Block 3**): `AutofocusMethod`, `WDGuess`, `SobelBoundedSettings`, `AutofocusSettings`, the `METHODS` registry (method → settings record and parser), and `autofocus.settings_parse(*, settings, step_name)`.
   A new routine registers by name and declares its own parameter parser. **Block 4** added the routine:
@@ -306,6 +338,7 @@ The guide pages are now the specification for every key, default, and error:
 - `workflow.py`: one `perform_step` with optional hooks in a fixed order:
   retract → stage move (mode-aware) → alignment → autofocus → operation.
   This is the order of the minimum working example: alignment images are taken with autofocus off, at the configured WD, and autofocus runs inside the step's own image.
+- `check.py` (AutoScript-free): `autofocus_slope_check` and `alignment_slope_check` read a run's h5 log, fit it with `advance.line_fit`, and print the slope next to the geometry's prediction. The [hardware checks page](hardware_checks.md) uses it. It copies the two dataset names, because `constants.py` needs AutoScript; a simulated test compares them.
 - `factory.py` (**Block 3**): `alignment_settings`, `autofocus_settings`, and `beam_shift_limit_um` add the microscope- and step-dependent checks on top of the pure parsers: the step-type rules, the physical beam-shift limit, and the computed $k$.
 - `workflow_fib_ss.py`: **deleted in Block 6.** `workflow.perform_step` is the only loop. The GUI runner and the CLI both call it.
   - `workflow.alignment_run(*, step, general_settings, microscope, slice_number)` builds the callables, calls `alignment.run`, logs with `log.alignment`, then `alignment.result_check`.

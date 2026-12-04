@@ -19,6 +19,8 @@ As not all functionality can be replicated in a simulated microscope, there are 
 
 Hardware tests inlcude movement of the stage as well as insertion of various detectors. As such, the microscope must first be prepared in order to safely run all tests.
 
+The session stops after the first failed `hardware` or `laser_hardware` test (a hook in `tests/conftest.py`), so a later test never starts from an unknown stage position. Detached and simulated failures do not stop the session. The hook does not move the stage back, so check the stage before another run.
+
 ## Prepare the microscope for hardware tests
 
 > [!IMPORTANT]

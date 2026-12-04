@@ -291,6 +291,68 @@ class TestStageSliceNumber:
         assert found.z_mm == pytest.approx(3.0)
 
     @pytest.mark.simulated
+    @pytest.mark.parametrize(
+        "axis", [tbt.SectioningAxis.Y_NEG, tbt.SectioningAxis.Y_POS]
+    )
+    def test_y_axis_never_stays_at_initial_position(self, microscope, axis) -> None:
+        # Y sectioning with 'never' routes every slice to slice 1, so the stage
+        # returns the initial position for slice 11 as well.
+        settings = self._stage_settings(microscope)._replace(
+            sectioning_axis=axis, pretilt_angle_deg=0.0
+        )
+        general = self._general(tbt.StageUpdateMode.NEVER)
+        found = stage.target_position(
+            stage=settings,
+            slice_number=stage.stage_slice_number(
+                slice_number=11, general_settings=general
+            ),
+            slice_thickness_um=general.slice_thickness_um,
+        )
+        assert (found.x_mm, found.y_mm, found.z_mm) == pytest.approx((5.0, 2.0, 3.0))
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize(
+        "axis, side, expected_y_mm",
+        [
+            # Slice 11, 2 um: stage part 20 um = 0.020 mm, from y = 2.0 mm.
+            # Y- follows the minimum working example: fsl_mill subtracts.
+            (tbt.SectioningAxis.Y_NEG, tbt.RotationSide.FSL_MILL, 1.98),
+            (tbt.SectioningAxis.Y_NEG, tbt.RotationSide.FIB_MILL, 2.02),
+            (tbt.SectioningAxis.Y_POS, tbt.RotationSide.FSL_MILL, 2.02),
+            (tbt.SectioningAxis.Y_POS, tbt.RotationSide.FIB_MILL, 1.98),
+        ],
+    )
+    def test_y_axis_every_slice_moves_only_stage_y(
+        self, microscope, axis, side, expected_y_mm
+    ) -> None:
+        settings = self._stage_settings(microscope)._replace(
+            sectioning_axis=axis, pretilt_angle_deg=0.0, rotation_side=side
+        )
+        general = self._general(tbt.StageUpdateMode.EVERY_SLICE)
+        found = stage.target_position(
+            stage=settings,
+            slice_number=stage.stage_slice_number(
+                slice_number=11, general_settings=general
+            ),
+            slice_thickness_um=general.slice_thickness_um,
+        )
+        assert found.y_mm == pytest.approx(expected_y_mm, abs=1e-9)
+        assert (found.x_mm, found.z_mm) == pytest.approx((5.0, 3.0))
+        assert (found.r_deg, found.t_deg) == pytest.approx((90.0, 30.0))
+
+    @pytest.mark.simulated
+    def test_y_axis_rejects_ebeam_normal(self, microscope) -> None:
+        settings = self._stage_settings(microscope)._replace(
+            sectioning_axis=tbt.SectioningAxis.Y_NEG,
+            pretilt_angle_deg=0.0,
+            rotation_side=tbt.RotationSide.EBEAM_NORMAL,
+        )
+        with pytest.raises(NotImplementedError, match="has no sign"):
+            stage.target_position(
+                stage=settings, slice_number=2, slice_thickness_um=2.0
+            )
+
+    @pytest.mark.simulated
     def test_interval_not_yet_supported(self, microscope) -> None:
         with pytest.raises(NotImplementedError, match="interval"):
             stage.stage_slice_number(

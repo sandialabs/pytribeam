@@ -112,6 +112,6 @@ Each convention below is stated where the code makes the number.
 | Pattern advance | patterning | $\text{sign} \cdot B_n$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
 
 The pattern advance and the residual pattern shift are linear only when the ion beam is perpendicular to the sample top surface.
-An EBSD scan box needs a different correction: EBSD images the face with the electron beam at another tilt, so a box shift must account for the pre-tilt. pytribeam does not yet shift EBSD scan boxes.
+An EBSD scan box needs a different correction: EBSD images the face with the electron beam at another tilt, and the face direction depends on the **sectioning_axis**. For a **Y-** cut at zero pre-tilt, the edge of the face moves $\lvert\cos T\rvert$ per unit advance in the image plane. For **Z**, it moves $\lvert\sin(s\varphi + T)\rvert$. The [design page](../dev/stage_update_design.md#ebsd-scan-box-shift) has both. pytribeam does not yet shift EBSD scan boxes.
 
 Both signs are hardware-verified: the first FIB-only experiments converged with the beam-shift rule, and the residual pattern shift placed patterns as intended (user, 2026-12-03).

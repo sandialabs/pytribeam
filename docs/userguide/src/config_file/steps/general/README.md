@@ -150,20 +150,23 @@ Let $B_n$ be the beam-side advance before slice $n$ (see **stage_update_mode** i
     With **stage_update_mode: every_slice**, $B_n = 0$, so the guess stays at the configured (or previous) working distance.
 - **wd_change_per_advance** (*float*): The working-distance change per unit of beam-side advance, unitless (mm per mm). It is never negative: the beam sees the cut face only from the open trench side, so the face always recedes away from the beam. Measured on hardware, the electron-beam WD increases over slices with fixed stage positions.
 
-  Geometrically, $k = \cos\theta$, where $\theta$ is the angle between the imaging beam and the cut-face normal.
-  Default `null`, which computes $k$ for electron-beam steps from **pre_tilt_deg** ($\varphi$), the step's **t_deg** ($T$), and **rotation_side** ($s = +1$ for **fsl_mill**, $-1$ for **fib_mill**):
+  Geometrically, $k = \lvert\hat a\cdot\hat b\rvert$, where $\hat a$ is the direction the cut face recedes and $\hat b$ is the imaging beam. The face direction follows the general **sectioning_axis**.
+  Default `null`, which computes $k$ for electron-beam steps. $T$ is the step's **t_deg**:
 
-  $$ k = \lvert \sin(s\,\varphi + T) \rvert . $$
+  - **Z** (face along the top-surface normal): $k = \lvert\cos(s\,\varphi + T)\rvert$, with **pre_tilt_deg** $\varphi$ and **rotation_side** $s = +1$ for **fsl_mill** and $-1$ for **fib_mill**.
+  - **Y+** or **Y-** (face along stage Y, **pre_tilt_deg** 0): $k = \lvert\sin T\rvert$. The rotation side does not enter.
 
-  | Example | $\varphi$ | $T$ | side | $k$ |
-  |---|---|---|---|---|
-  | SEM image at the FIB normal-incidence position | 36° | 16° | fsl_mill | 0.788 |
-  | SEM image at zero stage tilt | 36° | 0° | fsl_mill | 0.588 |
-  | Cut face perpendicular to the electron beam | 36° | 54° | fsl_mill | 1.000 |
-  | EBSD setup, face normal 70° from the beam | 0° | 20° | fsl_mill | 0.342 |
+  | Example | axis | $\varphi$ | $T$ | side | $k$ |
+  |---|---|---|---|---|---|
+  | EBSD setup, face normal 70° from the beam | Y- | 0° | 20° | any | 0.342 |
+  | Cut face perpendicular to the electron beam | Y- | 0° | 90° | any | 1.000 |
+  | SEM image at the FIB normal-incidence position | Z | 36° | 16° | fsl_mill | 0.616 |
+  | SEM image at zero stage tilt | Z | 36° | 0° | fsl_mill | 0.809 |
+  | Top surface faces the electron beam | Z | 36° | -36° | fsl_mill | 1.000 |
 
-  The formula assumes a FIB cut face perpendicular to the sample top surface, a trench that runs along the stage X axis, and steps that differ in rotation only by 0° or 180°. The [stage-update design page](../../../dev/stage_update_design.md) has the derivation.
-  Set a number to override the computed value. A number is required for ion-beam image steps and for **rotation_side: ebeam_normal**, where the formula does not apply.
+  The two axes swap sine and cosine: at the same angle $\alpha = T = 20°$, a **Z** face gives $k = 0.940$ and a **Y-** face gives 0.342.
+  The **Y** value was measured on hardware to be positive (the working distance grows over slices). The numbers in the table are computed, not measured. The [stage-update design page](../../../dev/stage_update_design.md) has the derivation.
+  Set a number to override the computed value. A number is required for ion-beam image steps, and for **Z** with **rotation_side: ebeam_normal**, where the formula does not apply.
 
 - **search_range_mm** (*float*): The half-width of the search window around the guess, in millimeters. Must be greater than 0.0. Default `0.2`.
 - **resolution_width_px** (*int*): The autofocus image width in pixels. One of `768`, `1536`, `3072`, `6144`. Default `768`.

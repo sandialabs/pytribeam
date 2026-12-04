@@ -16,6 +16,7 @@ from pytribeam.alignment import (
     ShiftPx,
 )
 from pytribeam.autofocus import AutofocusMethod, AutofocusResult
+import pytribeam.check as check
 import pytribeam.log as log
 import pytribeam.types as tbt
 from pytribeam.constants import Constants
@@ -252,6 +253,13 @@ class TestAutofocusLog:
         assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []
         log.create_file(path=path)
         assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []
+
+
+@pytest.mark.simulated
+def test_check_module_dataset_names_match_constants():
+    # check.py repeats the names because constants.py needs AutoScript.
+    assert check.AUTOFOCUS_DATASET_NAME == Constants.autofocus_dataset_name
+    assert check.ALIGNMENT_DATASET_NAME == Constants.alignment_dataset_name
 
 
 class TestAlignmentLog:

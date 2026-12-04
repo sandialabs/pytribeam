@@ -335,6 +335,26 @@ def rotation_side_adjustment(
     return target_m
 
 
+def rotation_side_sign(*, rotation_side: tbt.RotationSide) -> int:
+    """Return `s`: +1 for `FSL_MILL`, -1 for `FIB_MILL`.
+
+    `s` is the sign of the pre-tilt seen at the step's R orientation. It is the
+    one place that maps `RotationSide` to a sign for the face geometry and the
+    Y cuts. `rotation_side_adjustment` (verified +Z path) keeps its own branches.
+
+    ## Raises
+
+    - `NotImplementedError`: For `EBEAM_NORMAL` or any other value.
+    """
+    if rotation_side == tbt.RotationSide.FSL_MILL:
+        return 1
+    if rotation_side == tbt.RotationSide.FIB_MILL:
+        return -1
+    raise NotImplementedError(
+        f"RotationSide '{rotation_side}' has no sign. Use FSL_MILL or FIB_MILL."
+    )
+
+
 def target_position(
     stage: tbt.StageSettings,
     slice_number: int,
@@ -350,8 +370,11 @@ def target_position(
         - Y will increment with slice number if a non-zero pre-tilt is used
         - Y increment direction depends on rotation of the stage relative to machining operations
 
-    For X-axis sectioning (not yet implemented, need to determine rotation_side_adjustment)
-    For Y-axis sectioning (not yet implemented, need to determine rotation_side_adjustment)
+    For Y-axis sectioning (zero pre-tilt only, enforced at validation):
+        - Only Y moves, by -s * (stage part of the advance) for Y- and +s * (...) for Y+
+        - s is +1 for FSL_MILL and -1 for FIB_MILL (see `advance.y_move_um`)
+
+    For X-axis sectioning (not implemented)
 
     ## Parameters
 
@@ -406,14 +429,17 @@ def target_position(
         raise NotImplementedError("Currently only Z-axis sectioning is supported.")
         delta_x_m = increment_factor_m
         pass
-    elif sectioning_axis == tbt.SectioningAxis.Y_POS:
-        raise NotImplementedError("Currently only Z-axis sectioning is supported.")
-        delta_x_m = increment_factor_m
-        pass
-    elif sectioning_axis == tbt.SectioningAxis.Y_NEG:
-        raise NotImplementedError("Currently only Z-axis sectioning is supported.")
-        delta_x_m = increment_factor_m
-        pass
+    elif sectioning_axis in (tbt.SectioningAxis.Y_POS, tbt.SectioningAxis.Y_NEG):
+        # Zero pre-tilt is enforced at validation (advance.cut_axis_check), so
+        # the whole stage part of the advance goes to stage Y. `slice_number`
+        # is the stage slice from `stage_slice_number`, so `never` passes 1 and
+        # the move is zero.
+        delta_y_um = advance.y_move_um(
+            sectioning_axis=sectioning_axis,
+            rotation_side_sign=rotation_side_sign(rotation_side=rotation_side),
+            stage_um=slice_thickness_um * (slice_number - 1),
+        )
+        target_y_m = initial_pos_encoder.y + delta_y_um * Conversions.UM_TO_M
 
     target_pos_encoder = tbt.StagePositionEncoder(
         x=target_x_m,
@@ -949,14 +975,14 @@ def stage_slice_number(
 
     ## Raises
 
-    - `NotImplementedError`: If `stage_update_mode` is `interval`. The
-      configuration validates, but interval stage moves are not built yet.
+    - `NotImplementedError`: If `stage_update_mode` is `interval`.
+      `advance.mode_support_check` rejects it at validation; this is a backstop.
     """
     mode = general_settings.stage_update_mode
     if mode == tbt.StageUpdateMode.INTERVAL:
         raise NotImplementedError(
-            "stage_update_mode 'interval' validates but does not run yet. Use "
-            "'every_slice' or 'never'."
+            "stage_update_mode 'interval' is not supported yet. Validation "
+            "rejects it, so this is a backstop. Use 'every_slice' or 'never'."
         )
     return advance.stage_slice_number(
         slice_number=slice_number,

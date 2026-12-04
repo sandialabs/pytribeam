@@ -865,6 +865,14 @@ def general(
             interval_um=general_db.get("stage_update_interval_um"),
             slice_thickness_um=slice_thickness_um,
         )
+        advance.mode_support_check(mode=stage_update_mode)
+        # Y+ and Y- need zero pre-tilt. Files at versions 1.0 to 1.2 keep the
+        # old behavior: stage.target_position raises for any axis but Z.
+        if sectioning_axis != tbt.SectioningAxis.Z:
+            advance.cut_axis_check(
+                axis_value=sectioning_axis.value,
+                pre_tilt_deg=pre_tilt_deg,
+            )
         yml_version = 1.3
 
     general_settings = tbt.GeneralSettings(
@@ -3608,8 +3616,10 @@ def autofocus_settings(
     Parsing (method, keys, types, ranges) is `autofocus.settings_parse`. This
     function rejects autofocus on FIB, laser, and custom steps. For the
     sobel_bounded method, a null `wd_change_per_advance` becomes the value
-    computed from the geometry by `advance.wd_change_per_advance`, which
-    applies to electron-beam images with rotation side fsl_mill or fib_mill.
+    computed from the geometry by `advance.wd_change_per_advance`. The face
+    follows `sectioning_axis`: `Z` uses the pre-tilt and the rotation side
+    (fsl_mill or fib_mill); `Y+` and `Y-` need zero pre-tilt and ignore the
+    rotation side. It applies to electron-beam images.
     """
 
     parsed = autofocus.settings_parse(settings=settings, step_name=step_name)
@@ -3636,23 +3646,30 @@ def autofocus_settings(
         isinstance(params, autofocus.SobelBoundedSettings)
         and params.wd_change_per_advance is None
     ):
-        side_signs = {tbt.RotationSide.FSL_MILL: 1, tbt.RotationSide.FIB_MILL: -1}
+        cut_axis = general_settings.sectioning_axis
         if image_settings.beam.type != tbt.BeamType.ELECTRON:
             raise ValueError(
                 f"In step '{step_name}', autofocus.wd_change_per_advance is null, "
                 "but the computed value applies only to electron-beam images. "
                 "Set a number for this ion-beam step."
             )
-        if stage_settings.rotation_side not in side_signs:
-            raise ValueError(
-                f"In step '{step_name}', autofocus.wd_change_per_advance is null, "
-                f"but it cannot be computed for rotation_side "
-                f"'{stage_settings.rotation_side.value}'. Set a number."
+        try:
+            side_sign = stage.rotation_side_sign(
+                rotation_side=stage_settings.rotation_side
             )
+        except NotImplementedError:
+            if cut_axis is advance.SectioningAxis.Z:
+                raise ValueError(
+                    f"In step '{step_name}', autofocus.wd_change_per_advance is "
+                    f"null, but it cannot be computed for rotation_side "
+                    f"'{stage_settings.rotation_side.value}'. Set a number."
+                ) from None
+            side_sign = 1  # a Y cut's |a_Z| does not depend on the side
         k = advance.wd_change_per_advance(
+            sectioning_axis=cut_axis,
             pre_tilt_deg=general_settings.pre_tilt_deg,
             stage_tilt_deg=stage_settings.initial_position.t_deg,
-            rotation_side_sign=side_signs[stage_settings.rotation_side],
+            rotation_side_sign=side_sign,
         )
         parsed = parsed._replace(params=params._replace(wd_change_per_advance=k))
     return parsed

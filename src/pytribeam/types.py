@@ -260,7 +260,12 @@ from dataclasses import dataclass, field
 from typing import List, NamedTuple, Optional, Union, Mapping
 
 # AutoScript-free pytribeam modules that own the config_file_version 1.3 records
-from pytribeam.advance import PatternAdvance, PatternAxis, StageUpdateMode
+from pytribeam.advance import (
+    PatternAdvance,
+    PatternAxis,
+    SectioningAxis,
+    StageUpdateMode,
+)
 from pytribeam.alignment import AlignmentSettings
 from pytribeam.autofocus import AutofocusSettings
 
@@ -1043,27 +1048,6 @@ class ScanMode(IntEnum):
     EXTERNAL = as_enums.ScanningMode.EXTERNAL
     CROSSOVER = as_enums.ScanningMode.CROSSOVER
     OTHER = as_enums.ScanningMode.OTHER
-
-
-class SectioningAxis(Enum):
-    """
-    Specific sectioning directions supported for 3D collection.
-
-    ## Attributes
-
-    - `X_POS` (`str`): Positive X direction.
-    - `X_NEG` (`str`): Negative X direction.
-    - `Y_POS` (`str`): Positive Y direction.
-    - `Y_NEG` (`str`): Negative Y direction.
-    - `Z` (`str`): Z direction.
-    """
-
-    X_POS: str = "X+"
-    X_NEG: str = "X-"
-    Y_POS: str = "Y+"
-    Y_NEG: str = "Y-"
-    Z: str = "Z"
-    FIB_SS: str = "FIB_SS"
 
 
 class StageAxis(as_enums.StageAxis):

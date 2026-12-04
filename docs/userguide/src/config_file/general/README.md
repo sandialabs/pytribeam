@@ -14,7 +14,13 @@
   - **Y-**: sectioning along the negative y-axis
   - **Z**: sectioning along the positive z-axis
 
-  **NOTE**: Only a **sectioning_axis** of **Z** is currently supported for stage moves. Future updates will target this additional functionality. With a **stage_update_mode** of **never**, the stage does not move, so **sectioning_axis** does not enter any stage calculation.
+  **Which axis to choose.** The axis sets two things: the stage move, and the direction the cut face recedes. The face direction feeds the autofocus factor $k$ and any EBSD scan-box correction.
+
+  - **Z**: laser-style sectioning. The stage Z move, with its Y part for a pre-tilted sample, brings the cut face back to the same place. The face recedes along the top-surface normal. Any **pre_tilt_deg** is allowed, and each step needs a **rotation_side** (see [Reference Frame Conventions](../../reference_frame/index.html#rotation-side)).
+  - **Y+** and **Y-**: thin-slice sectioning, where the cut face recedes along the stage +Y or -Y axis. Validation requires **pre_tilt_deg** of 0.0, because a pre-tilted Y cut would also need a Z move. Every implemented **stage_update_mode** is allowed: **every_slice** suits thick cuts, and **never** suits thin FIB cuts. The **rotation_side** does not change the face direction. It sets the sign of the stage Y move (see below).
+  - **X+** and **X-**: not implemented.
+
+  **Stage move for Y+ and Y-.** The stage moves only along Y, by the stage part $S_n$ of the advance (see **stage_update_mode** below). With $s = +1$ for **fsl_mill** and $s = -1$ for **fib_mill**, the stage Y move is $-s\,S_n$ for **Y-** and $+s\,S_n$ for **Y+**. The **Y-** signs come from the FIB-only minimum working example. The **Y+** signs are the mirror image and have no hardware check. With **never**, $S_n = 0$ and the stage does not move. **ebeam_normal** is not implemented for Y cuts.
 
   Every version rejects the value **FIB_SS**. The error names the replacement: set **config_file_version: 1.3** and **stage_update_mode: never**.
 
@@ -22,7 +28,7 @@
 
   - **every_slice**: The stage moves by the full advance before every slice. The cut face returns to the same place under every beam. This is the +Z laser sectioning workflow. It is the default when the key is missing or `null`, and the only mode for files at versions `1.0` to `1.2`. Files at versions `1.0` to `1.2` that set **stage_update_mode** or **stage_update_interval_um** fail validation.
   - **never**: The stage stays at each step's **initial_position** for the whole experiment. The full advance goes to the beam side: FIB steps advance their pattern (see [pattern advance](../steps/fib/index.html#advance)), and steps with [alignment](../steps/general/index.html#alignment) re-center the field of view with beam shift. Use this for thin FIB slicing.
-  - **interval**: The stage moves every **stage_update_interval_um** of advance, and the beam side absorbs the remainder. **Not yet supported:** the configuration validates, but the experiment stops with an error before the first stage move.
+  - **interval**: The stage moves every **stage_update_interval_um** of advance, and the beam side absorbs the remainder. **Not yet supported:** validation rejects it with an error, so no run starts.
 
   > [!WARNING]
   > With **never** or **interval**, laser patterns do not yet track the receding cut face, and thin slicing with the laser is not proven. Pre-flight validation prints a warning for each laser step.

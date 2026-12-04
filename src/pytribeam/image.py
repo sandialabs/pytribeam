@@ -2021,7 +2021,8 @@ def autofocus_apply(
 
     The guess uses the beam-side advance $B_n$ before this slice
     (`advance.split`), so slice 1 centers on the configured WD. The old
-    hard-coded block used $n\,t$, one slice thickness too far.
+    hard-coded block used n times t (slice number times thickness), one slice
+    thickness too far.
     `previous_plus_advance` reads this step's earlier results from the h5 log.
     The returned settings change only `working_dist_mm`.
     """
