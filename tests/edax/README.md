@@ -19,32 +19,41 @@ The IPAPI is a TCP service and is independent of TFS AutoScript, so these run
 from the **EDAX workstation itself or any machine on the same network**, not
 only from the microscope PC.
 
-Production runs on Windows, so **PowerShell** is the expected shell:
+The simplest setup is a `.env` file in the repository root. Copy
+`.env.example` to `.env` and uncomment what you need. For the read-only sweep
+with APEX on this PC, that is one line:
+
+```ini
+PYTRIBEAM_TEST_OEM=edax
+```
+
+Then, from the repository root:
 
 ```powershell
-cd C:\path\to\pytribeam
-# activate whatever environment holds the pytribeam dev dependencies, e.g.
-# conda activate pytribeam      or      .\.venv\Scripts\Activate.ps1
-
-$env:PYTRIBEAM_EDAX_HOST = "localhost"    # "localhost" on the EDAX PC itself
-$env:PYTRIBEAM_TEST_OEM = "edax"
-
+python tests/edax/diagnose.py            # what will run, and why not
 python -m pytest tests/edax/hardware -v
 ```
 
-Equivalents in the other shells, since the variable syntax differs:
+`PYTRIBEAM_EDAX_HOST` defaults to `localhost`; set it only when APEX runs on
+another PC. A wrong host fails with a connection error rather than skipping.
+
+Shell variables work too, and win over `.env`:
+
+```powershell
+# PowerShell
+$env:PYTRIBEAM_TEST_OEM = "edax"
+python -m pytest tests/edax/hardware -v
+```
 
 ```bat
 :: Command Prompt (cmd.exe)
-set PYTRIBEAM_EDAX_HOST=localhost
 set PYTRIBEAM_TEST_OEM=edax
 python -m pytest tests/edax/hardware -v
 ```
 
 ```bash
-# bash / zsh -- these scope to the single command
-PYTRIBEAM_EDAX_HOST=localhost PYTRIBEAM_TEST_OEM=edax \
-  python -m pytest tests/edax/hardware -v
+# bash / zsh -- scoped to the single command
+PYTRIBEAM_TEST_OEM=edax python -m pytest tests/edax/hardware -v
 ```
 
 Everything in this tier is read-only: nothing moves a detector and nothing
@@ -58,7 +67,7 @@ carry `hardware`, because they need the TriBeam.
 | Variable | Sweep | Collection | Purpose |
 |---|---|---|---|
 | `PYTRIBEAM_TEST_OEM` | `edax`* | `edax`* | Declares EDAX available (comma-separate several vendors). |
-| `PYTRIBEAM_EDAX_HOST` | required | required | Host running the IPAPI service. |
+| `PYTRIBEAM_EDAX_HOST` | optional | optional | Host running the IPAPI service. Defaults to `localhost`. |
 | `PYTRIBEAM_EDAX_ALLOW_MAPPING` | -- | required | Opt-in for inserting detectors and writing maps. |
 | `PYTRIBEAM_EDAX_MAP_FOLDER` | -- | required | Existing scratch folder on the EDAX PC for test maps. |
 | `PYTRIBEAM_EDAX_PORT` | optional | optional | Service port. Defaults to `8301`. |
@@ -66,8 +75,9 @@ carry `hardware`, because they need the TriBeam.
 | `PYTRIBEAM_EDAX_MAP_SIZE_UM` / `_STEP_UM` | -- | optional | Test scan size and step. Default 5 and 0.5. |
 
 \* Or `PYTRIBEAM_RUN_HARDWARE=1` on a PC listed in
-`Constants.microscope_with_edax_machines`. The older
-`PYTRIBEAM_RUN_EDAX_IPAPI=1` still declares EDAX too.
+`Constants.microscope_with_edax_machines`. The former
+`PYTRIBEAM_RUN_EDAX_IPAPI=1` no longer declares EDAX; use
+`PYTRIBEAM_TEST_OEM=edax`.
 
 The collection tests also require a PC listed in `Constants.microscope_machines`
 (the `hardware` marker) with AutoScript importable. Native EDAX never uses
@@ -81,16 +91,8 @@ the default pause. Drop `PYTRIBEAM_EDAX_PAUSE_S` to `0.01` when iterating.
 
 An editor test runner starts its own process and does **not** inherit variables
 exported in an interactive terminal, so `$env:` settings reach a CLI run but not
-the VS Code test explorer. Put them in a `.env` file at the repository root
-instead:
-
-```ini
-# .env  -- git-ignored, per-machine
-PYTRIBEAM_EDAX_HOST=localhost
-PYTRIBEAM_TEST_OEM=edax
-```
-
-That file is read two ways, so every runner agrees:
+the VS Code test explorer. The `.env` file above (copied from `.env.example`,
+git-ignored, per-machine) avoids that. That file is read two ways, so every runner agrees:
 
 - VS Code's Python extension loads it natively; `python.envFile` already
   defaults to `${workspaceFolder}/.env`, so no settings change is needed.
@@ -106,7 +108,7 @@ not an environment variable, and is never inherited by a child process. The
 persistent equivalent is:
 
 ```powershell
-[Environment]::SetEnvironmentVariable("PYTRIBEAM_EDAX_HOST", "localhost", "User")
+[Environment]::SetEnvironmentVariable("PYTRIBEAM_TEST_OEM", "edax", "User")
 ```
 
 which applies to processes started afterwards, so VS Code must be restarted to
@@ -125,7 +127,7 @@ them with:
 
 ```powershell
 Get-ChildItem Env:PYTRIBEAM*
-Remove-Item Env:\PYTRIBEAM_EDAX_HOST
+Remove-Item Env:\PYTRIBEAM_TEST_OEM
 ```
 
 PowerShell has no `VAR=value command` prefix form, so set the variables on their
@@ -247,11 +249,14 @@ camera insertion).
 They insert detectors, scan the beam, and write maps, so they have their own
 opt-in:
 
+```ini
+# .env
+PYTRIBEAM_TEST_OEM=edax
+PYTRIBEAM_EDAX_ALLOW_MAPPING=1
+PYTRIBEAM_EDAX_MAP_FOLDER=D:\EDAX Data\pytribeam_hardware_test
+```
+
 ```powershell
-$env:PYTRIBEAM_RUN_HARDWARE = "1"
-$env:PYTRIBEAM_EDAX_HOST = "localhost"
-$env:PYTRIBEAM_EDAX_ALLOW_MAPPING = "1"
-$env:PYTRIBEAM_EDAX_MAP_FOLDER = "D:\EDAX Data\pytribeam_hardware_test"
 python -m pytest tests/edax/hardware/test_edax_collection_hardware.py -v
 ```
 

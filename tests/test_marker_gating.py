@@ -12,7 +12,7 @@ VENDOR_MARKERS = ("edax_hardware", "oxford_hardware", "bruker_hardware")
 GATE_ENV_VARS = (
     conftest.TEST_OEM_ENV_VAR,
     conftest.RUN_HARDWARE_ENV_VAR,
-    conftest.RUN_EDAX_IPAPI_ENV_VAR,
+    "PYTRIBEAM_RUN_EDAX_IPAPI",
     conftest.BRUKER_TEST_ENV_VAR,
 )
 
@@ -82,14 +82,43 @@ class TestVendorGate:
     @pytest.mark.parametrize(
         "variables, marker",
         [
-            ({"PYTRIBEAM_RUN_EDAX_IPAPI": "1"}, "edax_hardware"),
             ({"PYTRIBEAM_BRUKER_TEST_ENV": "simulator"}, "bruker_hardware"),
             ({"PYTRIBEAM_BRUKER_TEST_ENV": "hardware"}, "bruker_hardware"),
         ],
     )
-    def test_older_declarations_still_count(self, env, variables, marker):
+    def test_bruker_environment_declares_bruker(self, env, variables, marker):
         env(**variables)
         assert conftest.vendor_gate(gate(marker))[0]
+
+    def test_the_removed_edax_flag_no_longer_declares_edax(self, env):
+        """PYTRIBEAM_TEST_OEM=edax is the one way to declare EDAX."""
+        env(PYTRIBEAM_RUN_EDAX_IPAPI="1")
+        allowed, reason = conftest.vendor_gate(gate("edax_hardware"))
+
+        assert not allowed
+        assert "PYTRIBEAM_TEST_OEM=edax" in reason
+
+
+class TestEdaxConnectionDefaults:
+    @pytest.fixture
+    def clean(self, monkeypatch):
+        monkeypatch.delenv(conftest.EDAX_HOST_ENV_VAR, raising=False)
+        monkeypatch.delenv(conftest.EDAX_PORT_ENV_VAR, raising=False)
+        return monkeypatch
+
+    def test_defaults_to_the_local_ipapi(self, clean):
+        assert (conftest.edax_host(), conftest.edax_port()) == ("localhost", 8301)
+
+    @pytest.mark.parametrize("blank", ["", "  "])
+    def test_blank_values_use_the_defaults(self, clean, blank):
+        clean.setenv(conftest.EDAX_HOST_ENV_VAR, blank)
+        clean.setenv(conftest.EDAX_PORT_ENV_VAR, blank)
+        assert (conftest.edax_host(), conftest.edax_port()) == ("localhost", 8301)
+
+    def test_variables_override_the_defaults(self, clean):
+        clean.setenv(conftest.EDAX_HOST_ENV_VAR, " edax-pc ")
+        clean.setenv(conftest.EDAX_PORT_ENV_VAR, "9000")
+        assert (conftest.edax_host(), conftest.edax_port()) == ("edax-pc", 9000)
 
 
 class FakeItem:

@@ -20,7 +20,6 @@ check and the chamber CCD, and the IPAPI for everything else. They insert detect
 scan the beam, and write maps, so they have their own opt-in::
 
     $env:PYTRIBEAM_TEST_OEM = "edax"   # or PYTRIBEAM_RUN_HARDWARE=1 on a listed EDAX host
-    $env:PYTRIBEAM_EDAX_HOST = "localhost"
     $env:PYTRIBEAM_EDAX_ALLOW_MAPPING = "1"
     $env:PYTRIBEAM_EDAX_MAP_FOLDER = "D:\\EDAX Data\\pytribeam_hardware_test"
     python -m pytest tests/edax/hardware/test_edax_collection_hardware.py -v
@@ -38,7 +37,8 @@ Before running:
   ``Slice_0002`` (EBSD + EDS), and ``Slice_0003_EDS`` there, and EDAX requires
   tags to be unique within a folder.
 
-When the IPAPI host is this machine, as it is with ``localhost``, the tests
+``PYTRIBEAM_EDAX_HOST`` defaults to ``localhost``; set it only when the IPAPI
+runs on another PC. When the IPAPI host is this machine, the tests
 also look in that folder and fail if a map wrote nothing to it.
 
 ``PYTRIBEAM_EDAX_MAP_SIZE_UM`` (default 5) and ``PYTRIBEAM_EDAX_MAP_STEP_UM``
@@ -93,9 +93,8 @@ from pytribeam.external_oem.edax.types import (  # noqa: E402
     EdaxEdsResolution,
     EdaxMappingStatus,
 )
+from tests.conftest import edax_host, edax_port  # noqa: E402
 
-EDAX_HOST_ENV_VAR = "PYTRIBEAM_EDAX_HOST"
-EDAX_PORT_ENV_VAR = "PYTRIBEAM_EDAX_PORT"
 ALLOW_MAPPING_ENV_VAR = "PYTRIBEAM_EDAX_ALLOW_MAPPING"
 MAP_FOLDER_ENV_VAR = "PYTRIBEAM_EDAX_MAP_FOLDER"
 MAP_SIZE_ENV_VAR = "PYTRIBEAM_EDAX_MAP_SIZE_UM"
@@ -154,18 +153,13 @@ def _scan_geometry():
 @pytest.fixture(scope="module")
 def edax_config() -> tbt.EDAXConfig:
     """Return the EDAX_settings block for the test experiment."""
-    host = os.environ.get(EDAX_HOST_ENV_VAR, "").strip()
     folder = os.environ.get(MAP_FOLDER_ENV_VAR, "").strip()
-    if not host:
-        pytest.skip(f"{EDAX_HOST_ENV_VAR} is not set")
     if not folder:
         pytest.skip(f"{MAP_FOLDER_ENV_VAR} is not set; maps need a scratch folder")
     return tbt.EDAXConfig(
         save_directory=folder,
         project_name=PROJECT_NAME,
-        connection=tbt.MicroscopeConnection(
-            host=host, port=int(os.environ.get(EDAX_PORT_ENV_VAR, "8301"))
-        ),
+        connection=tbt.MicroscopeConnection(host=edax_host(), port=edax_port()),
     )
 
 

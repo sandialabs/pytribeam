@@ -6,14 +6,13 @@ Read-only, like ``test_edax_ipapi_hardware.py``: it connects and reads the EBSD
 camera and EDS detector states, translated to pyTriBeam's device states.
 Nothing moves and no map starts. Opt in as for the IPAPI tier::
 
-    set PYTRIBEAM_EDAX_HOST=<ipapi host>
     set PYTRIBEAM_TEST_OEM=edax
+    rem only when the IPAPI is not on this PC (default localhost):
+    set PYTRIBEAM_EDAX_HOST=<ipapi host>
     pytest tests/edax/hardware/test_edax_adapter_hardware.py -v
 
 The adapter is built on ``pytribeam.types``, so this also needs AutoScript.
 """
-
-import os
 
 import pytest
 
@@ -21,6 +20,7 @@ pytest.importorskip("autoscript_sdb_microscope_client")
 
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import edax as edax_adapter  # noqa: E402
+from tests.conftest import edax_host, edax_port  # noqa: E402
 
 # Needs only the IPAPI service, not the TriBeam.
 pytestmark = pytest.mark.edax_hardware
@@ -28,14 +28,10 @@ pytestmark = pytest.mark.edax_hardware
 
 @pytest.fixture(scope="module")
 def settings():
-    host = os.environ.get("PYTRIBEAM_EDAX_HOST", "").strip()
-    if not host:
-        pytest.skip("PYTRIBEAM_EDAX_HOST is not set")
-    port = int(os.environ.get("PYTRIBEAM_EDAX_PORT", "8301"))
     edax = tbt.EDAXConfig(
         save_directory="unused",
         project_name="unused",
-        connection=tbt.MicroscopeConnection(host=host, port=port),
+        connection=tbt.MicroscopeConnection(host=edax_host(), port=edax_port()),
     )
     return tbt.GeneralSettings(
         yml_version=1.2,

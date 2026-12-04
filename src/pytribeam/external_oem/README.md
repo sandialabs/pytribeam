@@ -319,8 +319,9 @@ carries every marker for what it needs and is skipped unless all are available:
 | `bruker_hardware` | live Bruker ESPRIT (hardware or simulator) | same, for `bruker` |
 
 - `PYTRIBEAM_TEST_OEM` takes a comma-separated list (`edax,bruker`).
-- The older declarations still count: `PYTRIBEAM_RUN_EDAX_IPAPI=1` declares
-  EDAX, and `PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware` declares Bruker. The
+- `PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware` also declares Bruker, since
+  it says which is present. Every test variable, with its default, is in
+  `.env.example` at the repository root (copy it to `.env`). The
   `edax_ipapi`, `esprit` and `bruker_simulator` markers are gone, folded into
   the vendor markers.
 - A vendor marker alone means the test talks to the vendor's software but not

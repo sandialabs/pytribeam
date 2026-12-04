@@ -157,8 +157,7 @@ def _snapshot(folder: Path):
 
 def main() -> int:
     args = _arguments()
-    host = os.environ.get(conftest.EDAX_HOST_ENV_VAR, "").strip() or "localhost"
-    port = int(os.environ.get("PYTRIBEAM_EDAX_PORT", "8301"))
+    host, port = conftest.edax_host(), conftest.edax_port()
     resolution = next(
         p for p in EdaxEdsResolution if f"{p.points}x{p.lines}" == args.resolution
     )

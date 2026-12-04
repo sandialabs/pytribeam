@@ -6,7 +6,8 @@ The EDAX hardware tests come in two tiers with different gates:
 
 - **IPAPI sweep** (``test_edax_ipapi_hardware.py``, marker ``edax_hardware``):
   read-only, runs from any machine that can reach the IPAPI. Needs EDAX
-  declared (``PYTRIBEAM_TEST_OEM=edax``) and ``PYTRIBEAM_EDAX_HOST``.
+  declared (``PYTRIBEAM_TEST_OEM=edax``). ``PYTRIBEAM_EDAX_HOST`` defaults to
+  ``localhost``.
 - **Collection** (``test_edax_collection_hardware.py``, markers ``hardware`` +
   ``edax_hardware``): inserts detectors and writes maps, so it runs only on the
   microscope PC. Needs AutoScript, a listed microscope hostname, EDAX declared,
@@ -110,11 +111,15 @@ def _edax_gate_check():
 
 
 def _host_check():
+    """Always passes (there is a default); shows which host will be used."""
+    source = (
+        "set" if os.environ.get(conftest.EDAX_HOST_ENV_VAR, "").strip() else "default"
+    )
     return (
-        conftest.EDAX_HOST_ENV_VAR,
-        bool(os.environ.get(conftest.EDAX_HOST_ENV_VAR, "").strip()),
-        _value(conftest.EDAX_HOST_ENV_VAR),
-        f"{conftest.EDAX_HOST_ENV_VAR}=<ipapi host>   (check the PYTRIBEAM_ prefix)",
+        "IPAPI host",
+        True,
+        f"{conftest.edax_host()}:{conftest.edax_port()} ({source})",
+        "",
     )
 
 
@@ -209,8 +214,7 @@ def _apex_state() -> int:
     from pytribeam.external_oem.edax.errors import EdaxError
     from pytribeam.external_oem.edax.types import EdaxConnectionSettings
 
-    host = os.environ.get(conftest.EDAX_HOST_ENV_VAR, "").strip() or "localhost"
-    port = int(os.environ.get("PYTRIBEAM_EDAX_PORT", "8301"))
+    host, port = conftest.edax_host(), conftest.edax_port()
     print(f"\nAPEX state at {host}:{port}  (read-only)")
     try:
         client = EdaxClient(

@@ -22,10 +22,10 @@ skipped unless all of them are available here:
 A vendor marker is enabled when ``PYTRIBEAM_TEST_OEM`` names that vendor
 (comma-separated for several, e.g. ``edax,bruker``), or when
 ``PYTRIBEAM_RUN_HARDWARE=1`` on a host listed for that vendor in
-``Constants``. The older per-vendor declarations still count:
-``PYTRIBEAM_RUN_EDAX_IPAPI=1`` declares EDAX, and
-``PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`` declares Bruker. Tests then
-check their own settings (an IPAPI host, a scratch folder, motion opt-ins).
+``Constants``. ``PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`` also declares
+Bruker, since it says which of the two is present. Tests then check their own
+settings (a scratch folder, motion opt-ins). Every variable is listed, with its
+default, in ``.env.example`` at the repository root.
 
 Skips are decided from a test's real markers only, never from its keywords,
 which also hold test names and parametrize ids.
@@ -198,8 +198,11 @@ def has_laser_hardware() -> bool:
 RUN_HARDWARE_ENV_VAR = "PYTRIBEAM_RUN_HARDWARE"
 TEST_OEM_ENV_VAR = "PYTRIBEAM_TEST_OEM"
 EDAX_HOST_ENV_VAR = "PYTRIBEAM_EDAX_HOST"
-# Older per-vendor declarations, still honoured so existing setups keep working.
-RUN_EDAX_IPAPI_ENV_VAR = "PYTRIBEAM_RUN_EDAX_IPAPI"
+EDAX_PORT_ENV_VAR = "PYTRIBEAM_EDAX_PORT"
+#: The IPAPI usually runs on the microscope PC itself.
+EDAX_DEFAULT_HOST = "localhost"
+EDAX_DEFAULT_PORT = 8301
+# Declares Bruker, and whether it is the simulator or hardware.
 BRUKER_TEST_ENV_VAR = "PYTRIBEAM_BRUKER_TEST_ENV"
 BRUKER_HARDWARE_ENV_VAR = "PYTRIBEAM_RUN_BRUKER_HARDWARE"
 
@@ -260,6 +263,20 @@ def load_env_file(path: Path = None) -> dict:
 ENV_FILE_APPLIED = load_env_file()
 
 
+def edax_host() -> str:
+    """The EDAX IPAPI host for hardware tests: PYTRIBEAM_EDAX_HOST, else localhost.
+
+    Declaring EDAX (PYTRIBEAM_TEST_OEM) is the opt-in, so the host has a
+    default; a wrong host fails to connect rather than skipping silently.
+    """
+    return os.environ.get(EDAX_HOST_ENV_VAR, "").strip() or EDAX_DEFAULT_HOST
+
+
+def edax_port() -> int:
+    """The EDAX IPAPI port for hardware tests: PYTRIBEAM_EDAX_PORT, else 8301."""
+    return int(os.environ.get(EDAX_PORT_ENV_VAR, "").strip() or EDAX_DEFAULT_PORT)
+
+
 def _env_flag_enabled(name: str) -> bool:
     """Return True when an environment variable is an explicit truthy opt-in."""
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
@@ -283,9 +300,9 @@ class VendorGate(NamedTuple):
     oem: str
     #: Names of `Constants` host lists for this vendor.
     host_lists: Tuple[str, ...]
-    #: An older per-vendor declaration that also enables the marker.
-    legacy_declared: Callable[[], bool]
-    legacy_hint: str
+    #: A vendor-specific declaration that also enables the marker.
+    also_declared: Callable[[], bool]
+    also_hint: str
 
 
 VENDOR_GATES = (
@@ -293,8 +310,8 @@ VENDOR_GATES = (
         "edax_hardware",
         "edax",
         ("microscope_with_edax_machines",),
-        lambda: _env_flag_enabled(RUN_EDAX_IPAPI_ENV_VAR),
-        f"{RUN_EDAX_IPAPI_ENV_VAR}=1",
+        lambda: False,
+        "",
     ),
     VendorGate(
         "oxford_hardware",
@@ -335,8 +352,8 @@ def vendor_gate(gate: VendorGate) -> Tuple[bool, str]:
     """Return whether a vendor marker is enabled, and why (or how to enable it)."""
     if gate.oem in declared_test_oems():
         return True, f"{TEST_OEM_ENV_VAR} names {gate.oem}"
-    if gate.legacy_declared():
-        return True, f"declared by {gate.legacy_hint}"
+    if gate.also_declared():
+        return True, f"declared by {gate.also_hint}"
     if _env_flag_enabled(RUN_HARDWARE_ENV_VAR) and is_vendor_host(gate):
         return True, f"{RUN_HARDWARE_ENV_VAR}=1 on a listed {gate.oem} host"
     return False, (

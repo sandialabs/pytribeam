@@ -5,10 +5,11 @@ Hardware validation for the EDAX IPAPI wrapper.
 These tests talk to a real EDAX IPAPI service. Because the IPAPI is a TCP
 service independent of TFS AutoScript, they can run from the EDAX workstation
 itself or from an engineering laptop on the same network, not only from the
-microscope PC. The operator opts in by naming the host::
+microscope PC. The operator opts in by declaring EDAX::
 
-    set PYTRIBEAM_EDAX_HOST=<ipapi host>
     set PYTRIBEAM_TEST_OEM=edax
+    rem only when the IPAPI is not on this PC (default localhost):
+    set PYTRIBEAM_EDAX_HOST=<ipapi host>
     pytest tests/edax/hardware -v
 
 ``PYTRIBEAM_EDAX_PORT`` overrides the default service port of 8301, and
@@ -45,12 +46,11 @@ from pytribeam.external_oem.edax.types import (
     EdaxDetectorSlideStatus,
     EdaxMappingStatus,
 )
+from tests.conftest import edax_host, edax_port
 
 # Needs only the IPAPI service, not the TriBeam.
 pytestmark = pytest.mark.edax_hardware
 
-EDAX_HOST_ENV_VAR = "PYTRIBEAM_EDAX_HOST"
-EDAX_PORT_ENV_VAR = "PYTRIBEAM_EDAX_PORT"
 EDAX_PAUSE_ENV_VAR = "PYTRIBEAM_EDAX_PAUSE_S"
 
 
@@ -62,12 +62,9 @@ def hardware_settings() -> EdaxConnectionSettings:
     the same timing the workflow uses. Lower it with ``PYTRIBEAM_EDAX_PAUSE_S``
     when iterating on a debugging session.
     """
-    host = os.environ.get(EDAX_HOST_ENV_VAR, "").strip()
-    if not host:
-        pytest.skip(f"{EDAX_HOST_ENV_VAR} is not set")
     return EdaxConnectionSettings(
-        host=host,
-        port=int(os.environ.get(EDAX_PORT_ENV_VAR, "8301")),
+        host=edax_host(),
+        port=edax_port(),
         timeout_s=15.0,
         pause_s=float(os.environ.get(EDAX_PAUSE_ENV_VAR, "0.2")),
     )
