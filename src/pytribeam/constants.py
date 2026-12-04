@@ -123,6 +123,7 @@ class Constants(NamedTuple):
     - `home_position` (`tbt.StagePositionUser`): Home position of the stage.
     - `rotation_axis_limit_deg` (`tbt.Limit`): Limit for rotation axis in degrees.
     - `detector_collisions` (`list of list of tbt.DetectorType`): List of detector collisions.
+    - `detector_descriptions` (`dict of tbt.DetectorType to str`): One line per detector type on what it detects and is used for. Draft wording, to be reviewed by a microscopist; whether a detector is insertable is read from the hardware, not kept here.
     - `min_map_time_s` (`int`): Minimum mapping time in seconds.
     - `specimen_current_hfw_mm` (`float`): Specimen current high field width in millimeters.
     - `specimen_current_delay_s` (`float`): Delay for specimen current in seconds.
@@ -301,6 +302,56 @@ class Constants(NamedTuple):
         [tbt.DetectorType.CBS, tbt.DetectorType.EDS],
         [tbt.DetectorType.CBS, tbt.DetectorType.EBSD],
     ]
+    # One line per detector type: what it detects and what it is typically
+    # used for. DRAFT: written from general SEM/FIB knowledge, to be reviewed
+    # by a microscopist. Vendor names vary, and which signal a given in-lens
+    # detector (T1/T2/T3) collects depends on the tool and its mode, so these
+    # stay generic. Whether a detector is insertable is not here: that varies
+    # by tool and is read from the hardware.
+    detector_descriptions = {
+        tbt.DetectorType.ABS: "Annular backscatter detector below the pole piece: compositional (Z) and channelling contrast.",
+        tbt.DetectorType.BSD: "Backscattered electron detector: compositional (Z) and crystallographic contrast.",
+        tbt.DetectorType.CBS: "Concentric (segmented) backscatter detector, usually retractable: Z and channelling contrast, segments can be combined.",
+        tbt.DetectorType.CDEM: "Continuous dynode electron multiplier, usually for the ion beam: secondary electrons or ions.",
+        tbt.DetectorType.CRD: "Charge-reduction detector: imaging insulating samples with less charging.",
+        tbt.DetectorType.DUAL_BSD: "Dual-segment backscatter detector: compositional and topographic contrast from the segments.",
+        tbt.DetectorType.EBSD: "Electron backscatter diffraction camera, retractable: crystal orientation mapping, not ordinary imaging.",
+        tbt.DetectorType.EDS: "Energy-dispersive X-ray spectrometer: elemental composition, not ordinary imaging.",
+        tbt.DetectorType.ECD: "Electron conversion detector: secondary electrons, often for low-vacuum or ion-beam imaging.",
+        tbt.DetectorType.ETD: "Everhart-Thornley detector in the chamber: secondary electrons for general topography, works at longer working distances.",
+        tbt.DetectorType.EXTERNAL: "External signal input: whatever device is wired to it, not a built-in detector.",
+        tbt.DetectorType.GAS: "Gaseous analytical detector: imaging in low vacuum or environmental mode.",
+        tbt.DetectorType.GBSD: "Gaseous backscatter detector: backscatter contrast in low-vacuum mode.",
+        tbt.DetectorType.GSED: "Gaseous secondary electron detector: secondary electron imaging in low-vacuum mode.",
+        tbt.DetectorType.HIRES_OPTICAL: "High-resolution optical camera: optical view of the sample, not electron imaging.",
+        tbt.DetectorType.HIRES_OPTICAL_LO_MAG: "Low-magnification optical camera: optical overview of the sample.",
+        tbt.DetectorType.ICE: "Ion conversion and electron detector: secondary ions or electrons from ion-beam imaging.",
+        tbt.DetectorType.IN_COLUMN_BSD: "In-column backscatter detector: compositional contrast at short working distance.",
+        tbt.DetectorType.IR: "Infrared chamber camera: view of the chamber interior.",
+        tbt.DetectorType.IR2: "Second infrared chamber camera: another view of the chamber interior.",
+        tbt.DetectorType.IR_CAMERA: "Infrared camera device: view of the chamber interior.",
+        tbt.DetectorType.LFD: "Large-field detector: secondary electrons in low-vacuum mode over a wide field.",
+        tbt.DetectorType.LVD: "Low-vacuum detector: secondary electron imaging at higher chamber pressure.",
+        tbt.DetectorType.LVSED: "Low-vacuum secondary electron detector: topography at higher chamber pressure.",
+        tbt.DetectorType.LMABS: "Annular backscatter detector variant (LmABS) reported by some tools: compositional contrast. Check with the operator.",
+        tbt.DetectorType.LMCBS: "Concentric backscatter detector variant (LmCBS) reported by some tools: Z and channelling contrast. Check with the operator.",
+        tbt.DetectorType.MD: "Mirror detector, in-column: backscatter or energy-filtered electrons at short working distance.",
+        tbt.DetectorType.MIX: "Mixed signal from two detectors combined.",
+        tbt.DetectorType.NONE: "No detector selected.",
+        tbt.DetectorType.PMT: "Photomultiplier tube: cathodoluminescence or another light signal.",
+        tbt.DetectorType.QUAD_BSD: "Four-segment backscatter detector: compositional and topographic contrast from the segments.",
+        tbt.DetectorType.SED: "Secondary electron detector: surface topography.",
+        tbt.DetectorType.SINGLE_BSD: "Single-segment backscatter detector: compositional (Z) contrast.",
+        tbt.DetectorType.STEM3: "Scanning transmission detector: bright- and dark-field imaging of thin samples (lamellae).",
+        tbt.DetectorType.STEM3_PLUS: "Scanning transmission detector with more segments: bright-, dark-field and high-angle imaging of thin samples.",
+        tbt.DetectorType.STEM3_GMODE: "Scanning transmission detector in its G mode (STEM3_GMode) reported by some tools: thin-sample imaging. Check with the operator.",
+        tbt.DetectorType.STEM4: "Segmented scanning transmission detector: bright-, dark-field and high-angle imaging of thin samples.",
+        tbt.DetectorType.T1: "In-lens detector T1: high-resolution imaging at short working distance, often backscatter-weighted.",
+        tbt.DetectorType.T2: "In-lens detector T2: high-resolution imaging at short working distance, often secondary-electron-weighted.",
+        tbt.DetectorType.T3: "In-lens detector T3: high-resolution imaging at short working distance; its signal depends on the tool's mode.",
+        tbt.DetectorType.TLD: "Through-the-lens detector, in-lens: high-resolution secondary or backscatter imaging at short working distance.",
+        tbt.DetectorType.TLD2: "Second through-the-lens detector, in-lens: high-resolution imaging at short working distance.",
+    }
 
     # Mapping (EBSD/EDS) constants
     min_map_time_s = 30

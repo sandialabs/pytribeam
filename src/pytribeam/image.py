@@ -95,6 +95,9 @@ API.
 __all__ = [
     "RestoreError",
     "detector_settings_restored",
+    "focus_bin",
+    "focus_metric",
+    "noise_sigma",
     "get_available_detector_types",
     "get_available_detector_modes",
     "get_available_insertable_detector_states",
@@ -126,6 +129,7 @@ __all__ = [
     "imaging_scan",
     "prepare_imaging",
     "set_beam_device",
+    "set_detector",
     "set_view",
 ]
 
@@ -137,6 +141,8 @@ import time
 import warnings
 from typing import Iterator, List, Optional
 import math
+
+import numpy as np
 
 # Local scripts
 import pytribeam.constants as cs
@@ -1508,6 +1514,111 @@ def detector_type(
     return True
 
 
+def noise_sigma(data: np.ndarray) -> float:
+    """
+    Estimate the per-pixel noise (standard deviation) of an image.
+
+    Neighbouring pixels share most of their signal but not their shot noise,
+    so the difference of horizontal neighbours is mostly noise, with variance
+    twice the pixel noise. A median absolute deviation makes the estimate
+    robust to edges, which add a few large differences.
+
+    ## Parameters
+
+    - `data` (`np.ndarray`): A 2-D grayscale image.
+
+    ## Returns
+
+    - `float`: The estimated noise per pixel, in the image's own units.
+    """
+    d = np.diff(np.asarray(data, dtype=np.float64), axis=1).ravel()
+    return float(1.4826 * np.median(np.abs(d - np.median(d))) / np.sqrt(2))
+
+
+def focus_bin(data: np.ndarray, target_noise: float = 2.0, max_bin: int = 8) -> int:
+    """
+    Choose the pixel binning for `focus_metric` from an image's noise.
+
+    Bins by powers of two until the noise per binned pixel is below
+    *target_noise*, up to *max_bin*. Choose it once, from the first image, and
+    use the same value for every image in a series: scores are only
+    comparable at the same binning.
+
+    ## Parameters
+
+    - `data` (`np.ndarray`): A 2-D grayscale image.
+    - `target_noise` (`float, optional`): Noise per binned pixel to reach, in the image's units (default 2.0).
+    - `max_bin` (`int, optional`): Largest binning to use (default 8).
+
+    ## Returns
+
+    - `int`: The binning, a power of two from 1 to *max_bin*.
+    """
+    sigma = noise_sigma(data)
+    b = 1
+    while b < max_bin and sigma / b > target_noise:
+        b *= 2
+    return b
+
+
+def focus_metric(data: np.ndarray, bin_px: Optional[int] = None) -> float:
+    """
+    Score how sharp an image is, robust to shot noise.
+
+    Bins the image by *bin_px* to suppress shot noise, takes the variance of
+    a 3x3 Laplacian (high-frequency content), subtracts what the remaining
+    noise alone contributes (a white-noise Laplacian has variance 20 times
+    the noise variance), and normalizes by the mean intensity squared so the
+    score does not change with brightness.
+
+    A plain Laplacian variance on noisy SEM frames is dominated by noise and
+    does not track focus; removing the noise term is what makes this one
+    track it. The score is only comparable between images of the same area
+    at the same imaging settings and the same *bin_px*. It can be slightly
+    negative for a featureless or very blurred image: use it to rank images,
+    not as an absolute measure.
+
+    ## Parameters
+
+    - `data` (`np.ndarray`): A 2-D grayscale image.
+    - `bin_px` (`int, optional`): Binning in pixels. If None, chosen from this image with `focus_bin`; pass the same value for every image in a series.
+
+    ## Returns
+
+    - `float`: The focus score; higher is sharper.
+    """
+    values = np.asarray(data, dtype=np.float64)
+    if values.ndim != 2:
+        raise ValueError(f"focus_metric needs a 2-D image, got shape {values.shape}")
+    if bin_px is None:
+        bin_px = focus_bin(values)
+    if bin_px < 1:
+        raise ValueError(f"bin_px must be at least 1, got {bin_px}")
+    sigma = noise_sigma(values)
+
+    h = (values.shape[0] // bin_px) * bin_px
+    w = (values.shape[1] // bin_px) * bin_px
+    if h < 3 * bin_px or w < 3 * bin_px:
+        raise ValueError(
+            f"image of shape {values.shape} is too small for binning {bin_px}"
+        )
+    binned = values[:h, :w].reshape(h // bin_px, bin_px, w // bin_px, bin_px)
+    binned = binned.mean(axis=(1, 3))
+
+    lap = (
+        -4 * binned[1:-1, 1:-1]
+        + binned[:-2, 1:-1]
+        + binned[2:, 1:-1]
+        + binned[1:-1, :-2]
+        + binned[1:-1, 2:]
+    )
+    mean = binned.mean()
+    if mean == 0:
+        return 0.0
+    noise_term = 20.0 * (sigma / bin_px) ** 2
+    return float((lap.var() - noise_term) / mean**2)
+
+
 def grab_custom_resolution_frame(
     img_settings: tbt.ImageSettings,
     save_path: Path,
@@ -1761,6 +1872,47 @@ def prepare_imaging(img_settings: tbt.ImageSettings) -> bool:
     imaging_device(microscope=img_settings.microscope, beam=img_settings.beam)
     imaging_scan(img_settings=img_settings)
     imaging_detector(img_settings=img_settings)
+    return True
+
+
+def set_detector(
+    microscope: tbt.Microscope,
+    device: tbt.Device,
+    detector: tbt.DetectorType,
+    mode: Optional[tbt.DetectorMode] = None,
+) -> bool:
+    """
+    Select a detector, and optionally its mode, on a device, from any state.
+
+    Sets the device, then the detector type, then the mode if given. It reads
+    nothing about the current detector first, so it works even when the
+    current detector cannot be read: for example, after a failure left the
+    microscope on a detector whose brightness or mode raises when read. Use it
+    to get back to a known detector.
+
+    It does not insert anything. A retractable detector is selected but left
+    in whatever position it is in; inserting is
+    `insertable_devices.insert_detector`'s job.
+
+    ## Parameters
+
+    - `microscope` (`tbt.Microscope`): The microscope object to configure.
+    - `device` (`tbt.Device`): The imaging device to select first, e.g. the electron beam.
+    - `detector` (`tbt.DetectorType`): The detector type to select.
+    - `mode` (`tbt.DetectorMode, optional`): The detector mode to select. If None, the mode is left as the detector selects it.
+
+    ## Returns
+
+    - `bool`: True if the detector (and mode) was selected.
+
+    ## Raises
+
+    - `ValueError`: If the device, detector type, or mode could not be set, for example a detector not available on that device.
+    """
+    set_beam_device(microscope=microscope, device=device)
+    detector_type(microscope=microscope, detector=detector)
+    if mode is not None:
+        detector_mode(microscope=microscope, detector_mode=mode)
     return True
 
 

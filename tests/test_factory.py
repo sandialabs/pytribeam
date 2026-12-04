@@ -98,6 +98,91 @@ class TestActiveSettings:
             microscope.detector.contrast.value = original[1]
 
     @pytest.mark.simulated
+    def test_beam_settings_at_a_limit_round_trip(self):
+        """Settings read at a limit pass validation: readback is not rounded.
+
+        On a real tool the HFW was at its 3.2263976 mm maximum; rounded to six
+        places it read back as 3.226398 mm, above the maximum, and the
+        microscope's own setting was refused.
+        """
+
+        def reading(value, low, high):
+            return SimpleNamespace(
+                value=value, limits=SimpleNamespace(min=low, max=high)
+            )
+
+        hfw_max_m = 3.2263976 * Conversions.MM_TO_M
+        electron_beam = SimpleNamespace(
+            high_voltage=reading(5000.0, 350.0, 30000.0),
+            beam_current=reading(1.6e-9, 1e-12, 4e-7),
+            horizontal_field_width=reading(hfw_max_m, 1e-7, hfw_max_m),
+            working_distance=reading(4.0e-3, 1e-3, 5e-2),
+            angular_correction=SimpleNamespace(
+                dynamic_focus=SimpleNamespace(is_on=False),
+                tilt_correction=SimpleNamespace(is_on=False),
+            ),
+        )
+        microscope = SimpleNamespace(
+            beams=SimpleNamespace(electron_beam=electron_beam),
+            imaging=SimpleNamespace(
+                get_active_device=lambda: tbt.Device.ELECTRON_BEAM.value
+            ),
+        )
+
+        found = factory.active_beam_with_settings(microscope=microscope)
+        assert found.settings.hfw_mm == pytest.approx(3.2263976, rel=1e-12)
+        assert found.settings.hfw_mm <= hfw_max_m * Conversions.M_TO_MM
+
+        s = found.settings
+        factory.validate_beam_settings(
+            microscope=microscope,
+            beam_type=tbt.BeamType.ELECTRON,
+            settings={
+                "type": "electron",
+                "voltage_kv": s.voltage_kv,
+                "voltage_tol_kv": s.voltage_tol_kv,
+                "current_na": s.current_na,
+                "current_tol_na": s.current_tol_na,
+                "hfw_mm": s.hfw_mm,
+                "working_dist_mm": s.working_dist_mm,
+                "dynamic_focus": s.dynamic_focus,
+                "tilt_correction": s.tilt_correction,
+            },
+            yml_format=tbt.YMLFormatVersion.V_1_0,
+            step_name="round_trip",
+        )
+
+    @pytest.mark.simulated
+    def test_hfw_at_its_maximum_round_trips_on_the_simulator(self, microscope):
+        """Set the HFW to the simulator's own maximum, read the settings back,
+        and validate them: the reading must not be pushed past the limit."""
+        microscope.imaging.set_active_device(tbt.Device.ELECTRON_BEAM.value)
+        hfw = microscope.beams.electron_beam.horizontal_field_width
+        original = hfw.value
+        try:
+            hfw.value = hfw.limits.max
+            s = factory.active_beam_with_settings(microscope=microscope).settings
+            factory.validate_beam_settings(
+                microscope=microscope,
+                beam_type=tbt.BeamType.ELECTRON,
+                settings={
+                    "type": "electron",
+                    "voltage_kv": s.voltage_kv,
+                    "voltage_tol_kv": s.voltage_tol_kv,
+                    "current_na": s.current_na,
+                    "current_tol_na": s.current_tol_na,
+                    "hfw_mm": s.hfw_mm,
+                    "working_dist_mm": s.working_dist_mm,
+                    "dynamic_focus": s.dynamic_focus,
+                    "tilt_correction": s.tilt_correction,
+                },
+                yml_format=tbt.YMLFormatVersion.V_1_0,
+                step_name="round_trip",
+            )
+        finally:
+            hfw.value = original
+
+    @pytest.mark.simulated
     def test_unavailable_detector_mode_is_replaced(self):
         """A mode the detector does not offer (e.g. "None") is reported as the
         detector's first available mode, with a warning"""
