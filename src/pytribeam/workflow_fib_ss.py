@@ -298,7 +298,9 @@ def step_alignment_policy(step: tbt.Step) -> Tuple[bool, bool, bool]:
     alignment = _get_optional_attr(step, "alignment_settings", None)
     return (
         bool(_get_optional_attr(alignment, "use_beam_shift", True)),
-        bool(_get_optional_attr(alignment, "use_stage_recenter", True)),
+        # Stage recentering left the alignment block in config 1.3; periodic
+        # stage moves belong to stage_update_mode 'interval' (status decision 8).
+        False,
         bool(_get_optional_attr(alignment, "use_pattern_shift", True)),
     )
 
@@ -1023,14 +1025,23 @@ def perform_fibss_step(
     step = step_sequence[step_number - 1]  # l;ist is 0-indexed
     control_settings = step.alignment_settings
 
+    # Bridge to config 1.3 until workflow.py absorbs this module (Block 6):
+    # the pattern advance comes from the FIB step's mill.pattern.advance.
+    pattern_advance = None
+    if isinstance(step.operation_settings, tbt.FIBSettings):
+        pattern_advance = step.operation_settings.pattern.advance
+    if pattern_advance is None:
+        pattern_advance = tbt.PatternAdvance()
     control = FIBSSControlSettings(
-        stage_move_threshold_um=control_settings.stage_move_threshold_um,
         template_match_threshold=control_settings.match_threshold,
         max_alignment_iterations=control_settings.max_iterations,
         max_pixel_shift=control_settings.max_pixel_shift,
         reference_image_path=control_settings.reference_image_path,
         reference_patch_path=control_settings.reference_patch_path,
         save_debug_images=control_settings.save_debug_images,
+        fib_pattern_advance_axis=pattern_advance.axis.value,
+        fib_pattern_advance_sign=float(pattern_advance.sign),
+        fib_pattern_advance_offset_slices=pattern_advance.offset_slices,
     )
 
     print(

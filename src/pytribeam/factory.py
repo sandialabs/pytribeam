@@ -129,10 +129,10 @@ __all__ = [
     "ebsd",
     "eds",
     "custom",
+    "operation_image_settings",
+    "beam_shift_limit_um",
     "alignment_settings",
-    "validate_alignment_settings",
-    "operation_has_image_settings",
-    "validate_alignment_step_compatibility",
+    "autofocus_settings",
     "step",
     "string_to_res",
     "valid_string_resolution",
@@ -149,6 +149,9 @@ from typing import List, Union
 from schema import And, Or, Schema
 
 import pytribeam.image as img
+import pytribeam.advance as advance
+import pytribeam.alignment as alignment
+import pytribeam.autofocus as autofocus
 
 # Local
 import pytribeam.insertable_devices as devices
@@ -768,6 +771,12 @@ def general(
         settings=general_db,
         yml_format=yml_format,
     )
+    _version_1_3_keys_reject(
+        settings=general_db,
+        keys=_V13_GENERAL_KEYS,
+        where="The general section",
+        yml_format=yml_format,
+    )
 
     if yml_format.version >= 1.0:
         # slice thickness
@@ -806,15 +815,27 @@ def general(
         yml_version = 1.0
 
     if yml_format.version >= 1.1:
-        edax_db = general_db["EDAX_settings"]
-        EDAX_settings = tbt.EDAXConfig(
-            save_directory=edax_db["save_directory"],
-            project_name=edax_db["project_name"],
-            connection=tbt.MicroscopeConnection(
-                host=edax_db["connection"]["host"],
-                port=edax_db["connection"]["port"],
-            ),
-        )
+        # EDAX_settings is needed only when an EDAX detector is configured
+        # (laser.py reads it for EDAX EBSD/EDS). A missing or null block means
+        # no EDAX connection, so files validate on systems without EDAX.
+        edax_db = general_db.get("EDAX_settings")
+        uses_edax = tbt.ExternalDeviceOEM.EDAX in (ebsd_oem, eds_oem)
+        if edax_db is None or ut.none_value_dictionary(edax_db):
+            if uses_edax:
+                raise ValueError(
+                    "general.EDAX_settings is required when EBSD_OEM or EDS_OEM "
+                    "is 'EDAX'."
+                )
+            EDAX_settings = None
+        else:
+            EDAX_settings = tbt.EDAXConfig(
+                save_directory=edax_db["save_directory"],
+                project_name=edax_db["project_name"],
+                connection=tbt.MicroscopeConnection(
+                    host=edax_db["connection"]["host"],
+                    port=edax_db["connection"]["port"],
+                ),
+            )
         email_settings = None
         yml_version = 1.1
 
@@ -836,6 +857,16 @@ def general(
             )
         yml_version = 1.2
 
+    stage_update_mode = advance.StageUpdateMode.EVERY_SLICE
+    stage_update_interval_um = None
+    if yml_format.version >= 1.3:
+        stage_update_mode, stage_update_interval_um = advance.stage_update_parse(
+            mode_value=general_db.get("stage_update_mode"),
+            interval_um=general_db.get("stage_update_interval_um"),
+            slice_thickness_um=slice_thickness_um,
+        )
+        yml_version = 1.3
+
     general_settings = tbt.GeneralSettings(
         yml_version=yml_version,
         slice_thickness_um=slice_thickness_um,
@@ -851,6 +882,8 @@ def general(
         email_update_settings=email_settings,
         EDAX_settings=EDAX_settings,
         step_count=step_count,
+        stage_update_mode=stage_update_mode,
+        stage_update_interval_um=stage_update_interval_um,
     )
 
     return general_settings
@@ -1083,8 +1116,15 @@ def image(
         yml_format=yml_format,
         step_name=step_name,
     )
-    # TODO better incorporation needed
-    run_autofocus = beam_set_db.setdefault("run_autofocus", False)
+    if yml_format.version >= 1.3:
+        if "run_autofocus" in beam_set_db:
+            raise ValueError(
+                f"In step '{step_name}', beam.run_autofocus is not supported in "
+                "config_file_version 1.3. Use step_general.autofocus instead."
+            )
+        beam_set_db["run_autofocus"] = False
+    else:
+        beam_set_db.setdefault("run_autofocus", False)
 
     beam_settings = tbt.BeamSettings(
         voltage_kv=beam_set_db["voltage_kv"],
@@ -2180,7 +2220,7 @@ def validate_EBSD_EDS_settings(
     #     quiet_output=True,
     # )
 
-    if edax_settings is not None:
+    if edax_settings is not None and not ut.none_value_dictionary(edax_settings):
         schema = Schema(
             {
                 "save_directory": And(
@@ -2343,6 +2383,12 @@ def validate_general_settings(
     # Check sectioning axis
     if not ut.valid_enum_entry(sectioning_axis, tbt.SectioningAxis):
         raise ValueError(f"Unsupported sectioning axis of {sectioning_axis}.")
+    if tbt.SectioningAxis(sectioning_axis) == tbt.SectioningAxis.FIB_SS:
+        raise ValueError(
+            "sectioning_axis 'FIB_SS' is no longer supported. Use "
+            "config_file_version 1.3 with stage_update_mode: never, and set "
+            "sectioning_axis to the sectioning direction."
+        )
     # # TODO
     # if tbt.SectioningAxis(sectioning_axis) != tbt.SectioningAxis.Z:
     #     raise NotImplementedError("Currently only Z-axis sectioning is supported.")
@@ -3450,206 +3496,181 @@ def validate_fib_selected_area_settings(
     return True
 
 
-def operation_has_image_settings(operation_settings) -> bool:
-    """Return whether an operation settings object can provide an image for alignment.
+# --- config_file_version 1.3: step hooks (alignment, autofocus) --------------
 
-    Alignment is step-wise and beam-agnostic, but every enabled alignment step
-    must be able to acquire an image. IMAGE steps are already ImageSettings;
-    FIB, EBSD, EDS, and similar operation settings expose an `.image` field.
+# Version-1.3-only keys. Files at earlier versions that contain them fail with a
+# message naming the version, instead of having the keys silently ignored.
+_V13_GENERAL_KEYS = ("stage_update_mode", "stage_update_interval_um")
+_V13_STEP_GENERAL_KEYS = ("alignment", "autofocus")
+_HOOK_STEP_TYPES = (
+    tbt.StepType.IMAGE,
+    tbt.StepType.FIB,
+    tbt.StepType.EBSD,
+    tbt.StepType.EDS,
+)
+
+
+def operation_image_settings(operation_settings) -> Union[tbt.ImageSettings, None]:
+    """Return the image settings a step's hooks use, or None if it has none.
+
+    IMAGE steps are ImageSettings. FIB, EBSD, and EDS settings expose `.image`.
     """
 
     if isinstance(operation_settings, tbt.ImageSettings):
-        return True
-    return isinstance(getattr(operation_settings, "image", None), tbt.ImageSettings)
+        return operation_settings
+    image_settings = getattr(operation_settings, "image", None)
+    if isinstance(image_settings, tbt.ImageSettings):
+        return image_settings
+    return None
 
 
-def validate_alignment_settings(
-    settings: dict,
-    general_settings: tbt.GeneralSettings,
-    step_name: str,
-    yml_format: tbt.YMLFormatVersion,
-) -> bool:
-    """Validate optional template-matching alignment settings for a step."""
+def beam_shift_limit_um(*, microscope: tbt.Microscope, beam: tbt.Beam) -> float:
+    """Return the physical beam-shift limit of a beam, in micrometers.
 
-    _ = general_settings
-    if settings is None or ut.none_value_dictionary(settings):
-        return True
+    Reads the AutoScript `beam_shift.limits` property (one range per axis) and
+    returns the smallest absolute bound over both axes, so a shift of that size
+    is reachable on either axis in either direction.
 
-    enabled = settings.get("enabled", False)
-    if not isinstance(enabled, bool):
-        raise ValueError(
-            f"In step '{step_name}', alignment.enabled must be boolean, "
-            f"but {enabled!r} of type {type(enabled)} was provided."
-        )
-    if not enabled:
-        return True
+    The bounds are in meters. The simulator reports +/- 1 m for both beams.
+    On the microscope the user reports about +/- 50 um (electron) and
+    +/- 25 um (ion); `TestBeamShiftLimit` in tests/test_factory.py checks it.
+    """
 
-    # If paths are omitted, alignment_settings() below will use conventional
-    # experiment-local defaults under exp_dir/templates. Validate those resolved
-    # paths there so error messages include the actual final paths.
-    schema = Schema(
-        {
-            "enabled": bool,
-            "reference_image_path": Or(None, str, Path),
-            "reference_patch_path": Or(None, str, Path),
-            "match_threshold": Or(
-                None,
-                And(
-                    Or(int, float),
-                    lambda x: 0.0 <= x <= 1.0,
-                    error=f"In step '{step_name}', alignment.match_threshold must be between 0 and 1.",
-                ),
-            ),
-            "max_pixel_shift": Or(
-                None,
-                And(
-                    Or(int, float),
-                    lambda x: x >= 0,
-                    error=f"In step '{step_name}', alignment.max_pixel_shift must be non-negative.",
-                ),
-            ),
-            "max_iterations": Or(
-                None,
-                And(
-                    int,
-                    lambda x: x > 0,
-                    error=f"In step '{step_name}', alignment.max_iterations must be positive.",
-                ),
-            ),
-            "stage_move_threshold_um": Or(
-                None,
-                And(
-                    Or(int, float),
-                    lambda x: x > 0,
-                    error=f"In step '{step_name}', alignment.stage_move_threshold_um must be positive.",
-                ),
-            ),
-            "max_beam_shift_um": Or(None, And(Or(int, float), lambda x: x > 0)),
-            "max_residual_for_pattern_shift_um": Or(
-                None, And(Or(int, float), lambda x: x >= 0)
-            ),
-            "use_beam_shift": Or(None, bool),
-            "use_stage_recenter": Or(None, bool),
-            "use_pattern_shift": Or(None, bool),
-            "save_debug_images": Or(None, bool),
-            "debug_dir": Or(None, str, Path),
-        },
-        ignore_extra_keys=True,
+    selected_beam = ut.beam_type(beam, microscope)
+    limits = selected_beam.beam_shift.limits
+    bounds_m = (
+        limits.limits_x.min,
+        limits.limits_x.max,
+        limits.limits_y.min,
+        limits.limits_y.max,
     )
-
-    try:
-        schema.validate(settings)
-    except UnboundLocalError:
-        raise ValueError(
-            f"Error. Unsupported yml version {yml_format.version} provided."
-        )
-    return True
+    return min(abs(b) for b in bounds_m) * Conversions.M_TO_UM
 
 
 def alignment_settings(
-    settings: dict,
+    *,
+    microscope: tbt.Microscope,
+    settings: Union[dict, None],
     general_settings: tbt.GeneralSettings,
     step_name: str,
-    yml_format: tbt.YMLFormatVersion,
-) -> tbt.StepAlignmentSettings:
-    """Convert an optional alignment dictionary to StepAlignmentSettings."""
-
-    if settings is None or ut.none_value_dictionary(settings):
-        return tbt.StepAlignmentSettings(enabled=False)
-
-    validate_alignment_settings(
-        settings=settings,
-        general_settings=general_settings,
-        step_name=step_name,
-        yml_format=yml_format,
-    )
-
-    enabled = settings.get("enabled", False)
-    if not enabled:
-        return tbt.StepAlignmentSettings(enabled=False)
-
-    exp_dir = Path(general_settings.exp_dir)
-    reference_image_path = Path(
-        settings.get(
-            "reference_image_path"
-        )  # or exp_dir / "templates" / "fib_image.tif"
-    )
-    reference_patch_path = Path(
-        settings.get("reference_patch_path")
-        # or exp_dir / "templates" / "fib_template.tif"
-    )
-    if not reference_image_path.is_file():
-        raise ValueError(
-            f"In step '{step_name}', alignment reference image does not exist: "
-            f"{reference_image_path}"
-        )
-    if not reference_patch_path.is_file():
-        raise ValueError(
-            f"In step '{step_name}', alignment reference patch does not exist: "
-            f"{reference_patch_path}"
-        )
-
-    debug_dir = settings.get("debug_dir")
-    debug_dir = (
-        Path(debug_dir)
-        if debug_dir is not None
-        else exp_dir / "alignment_debug" / step_name
-    )
-
-    return tbt.StepAlignmentSettings(
-        enabled=enabled,
-        reference_image_path=reference_image_path,
-        reference_patch_path=reference_patch_path,
-        match_threshold=settings.get("match_threshold"),
-        max_pixel_shift=settings.get("max_pixel_shift"),
-        max_iterations=settings.get("max_iterations"),
-        stage_move_threshold_um=settings.get("stage_move_threshold_um"),
-        max_beam_shift_um=settings.get("max_beam_shift_um"),
-        max_residual_for_pattern_shift_um=settings.get(
-            "max_residual_for_pattern_shift_um"
-        ),
-        use_beam_shift=_bool_alignment_settings(settings, "use_beam_shift", True),
-        use_stage_recenter=_bool_alignment_settings(
-            settings, "use_stage_recenter", True
-        ),
-        use_pattern_shift=_bool_alignment_settings(settings, "use_pattern_shift", True),
-        save_debug_images=_bool_alignment_settings(settings, "save_debug_images", True),
-        debug_dir=debug_dir,
-    )
-
-
-def _bool_alignment_settings(settings: dict, name: str, default: bool) -> bool:
-    value = settings.get(name, default)
-    return default if value is None else bool(value)
-
-
-def validate_alignment_step_compatibility(
-    alignment: tbt.StepAlignmentSettings,
+    step_type: tbt.StepType,
     operation_settings,
+) -> alignment.AlignmentSettings:
+    """Validate a step's `alignment` block against its step and the microscope.
+
+    Parsing (keys, types, ranges, reference files) is `alignment.settings_parse`.
+    This function adds the checks that need the step or the microscope: the
+    step type must provide image settings, and `max_beam_shift_um` must not
+    exceed the beam's physical limit. A null limit becomes the physical limit.
+    """
+
+    parsed = alignment.settings_parse(
+        settings=settings,
+        exp_dir=Path(general_settings.exp_dir),
+        step_name=step_name,
+        step_is_fib=step_type == tbt.StepType.FIB,
+    )
+    if not parsed.enabled:
+        return parsed
+
+    image_settings = operation_image_settings(operation_settings)
+    if step_type not in _HOOK_STEP_TYPES or image_settings is None:
+        raise ValueError(
+            f"In step '{step_name}', alignment is enabled, but '{step_type.value}' "
+            f"steps have no image settings. Only "
+            f"{[t.value for t in _HOOK_STEP_TYPES]} steps can enable alignment."
+        )
+
+    limit_um = beam_shift_limit_um(microscope=microscope, beam=image_settings.beam)
+    if parsed.max_beam_shift_um is None:
+        return parsed._replace(max_beam_shift_um=limit_um)
+    if parsed.max_beam_shift_um > limit_um:
+        raise ValueError(
+            f"In step '{step_name}', alignment.max_beam_shift_um of "
+            f"{parsed.max_beam_shift_um} um exceeds the physical beam-shift limit "
+            f"of {limit_um:.6g} um for this beam. Use a smaller value, or null "
+            "for the physical limit."
+        )
+    return parsed
+
+
+def autofocus_settings(
+    *,
+    settings: Union[dict, None],
+    general_settings: tbt.GeneralSettings,
     step_name: str,
-) -> bool:
-    """Validate that enabled alignment is compatible with operation settings."""
+    step_type: tbt.StepType,
+    operation_settings,
+    stage_settings: tbt.StageSettings,
+) -> autofocus.AutofocusSettings:
+    """Validate a step's `autofocus` block against its step.
 
-    if alignment is None or not alignment.enabled:
-        return True
+    Parsing (method, keys, types, ranges) is `autofocus.settings_parse`. This
+    function rejects autofocus on FIB, laser, and custom steps. For the
+    sobel_bounded method, a null `wd_change_per_advance` becomes the value
+    computed from the geometry by `advance.wd_change_per_advance`, which
+    applies to electron-beam images with rotation side fsl_mill or fib_mill.
+    """
 
-    if not operation_has_image_settings(operation_settings):
+    parsed = autofocus.settings_parse(settings=settings, step_name=step_name)
+    if not parsed.enabled:
+        return parsed
+
+    if step_type == tbt.StepType.FIB:
         raise ValueError(
-            f"Step '{step_name}' has alignment enabled but does not expose image settings."
+            f"In step '{step_name}', autofocus is enabled on a fib step. FIB steps "
+            "image and mill on the top surface, perpendicular to the ion beam, "
+            "whose working distance does not change. Remove the autofocus block "
+            "or set enabled: false."
+        )
+    image_settings = operation_image_settings(operation_settings)
+    if step_type not in _HOOK_STEP_TYPES or image_settings is None:
+        raise ValueError(
+            f"In step '{step_name}', autofocus is enabled, but '{step_type.value}' "
+            "steps have no image settings. Only image, ebsd, and eds steps can "
+            "enable autofocus."
         )
 
+    params = parsed.params
     if (
-        alignment.use_pattern_shift
-        and not alignment.use_beam_shift
-        and not alignment.use_stage_recenter
-        and not isinstance(operation_settings, tbt.FIBSettings)
+        isinstance(params, autofocus.SobelBoundedSettings)
+        and params.wd_change_per_advance is None
     ):
-        raise ValueError(
-            f"Step '{step_name}' requested pattern_shift alignment, "
-            "but pattern shifting is only valid for FIB steps. Enable "
-            "use_beam_shift or user_stage_recenter, or disable use_pattern_shift."
+        side_signs = {tbt.RotationSide.FSL_MILL: 1, tbt.RotationSide.FIB_MILL: -1}
+        if image_settings.beam.type != tbt.BeamType.ELECTRON:
+            raise ValueError(
+                f"In step '{step_name}', autofocus.wd_change_per_advance is null, "
+                "but the computed value applies only to electron-beam images. "
+                "Set a number for this ion-beam step."
+            )
+        if stage_settings.rotation_side not in side_signs:
+            raise ValueError(
+                f"In step '{step_name}', autofocus.wd_change_per_advance is null, "
+                f"but it cannot be computed for rotation_side "
+                f"'{stage_settings.rotation_side.value}'. Set a number."
+            )
+        k = advance.wd_change_per_advance(
+            pre_tilt_deg=general_settings.pre_tilt_deg,
+            stage_tilt_deg=stage_settings.initial_position.t_deg,
+            rotation_side_sign=side_signs[stage_settings.rotation_side],
         )
-    return True
+        parsed = parsed._replace(params=params._replace(wd_change_per_advance=k))
+    return parsed
+
+
+def _version_1_3_keys_reject(
+    *, settings: dict, keys, where: str, yml_format: tbt.YMLFormatVersion
+) -> None:
+    """Raise if a pre-1.3 file uses a key that exists only in version 1.3."""
+
+    if yml_format.version >= 1.3 or not isinstance(settings, dict):
+        return
+    present = [k for k in keys if settings.get(k) is not None]
+    if present:
+        raise ValueError(
+            f"{where} uses {present}, which require config_file_version 1.3, but "
+            f"this file is version {yml_format.version}."
+        )
 
 
 def step(
@@ -3704,15 +3725,17 @@ def step(
         )
     stage_db = step_general_db[yml_format.step_stage_settings_key]
 
-    alignment_db = step_general_db.get("alignment")
-    if alignment_db is None:
-        alignment_db = step_general_db.get("alignment_settings")
-    parsed_alignment_settings = alignment_settings(
-        settings=alignment_db,
-        general_settings=general_settings,
-        step_name=step_name,
+    _version_1_3_keys_reject(
+        settings=step_general_db,
+        keys=_V13_STEP_GENERAL_KEYS,
+        where=f"Step '{step_name}' step_general",
         yml_format=yml_format,
     )
+    if step_general_db.get("alignment_settings") is not None:
+        raise ValueError(
+            f"In step '{step_name}', step_general.alignment_settings is not a "
+            "supported key. Use step_general.alignment (config_file_version 1.3)."
+        )
 
     # check and validate stage
     stage_settings = stage_position_settings(
@@ -3768,11 +3791,40 @@ def step(
             yml_format=yml_format,
         )
 
-    validate_alignment_step_compatibility(
-        alignment=parsed_alignment_settings,
-        operation_settings=operation_settings,
+    if step_type == tbt.StepType.FIB:
+        operation_settings = _fib_pattern_advance_apply(
+            fib_settings=operation_settings,
+            step_settings=step_settings,
+            general_settings=general_settings,
+            step_name=step_name,
+            yml_format=yml_format,
+        )
+
+    parsed_alignment_settings = alignment_settings(
+        microscope=microscope,
+        settings=step_general_db.get("alignment"),
+        general_settings=general_settings,
         step_name=step_name,
+        step_type=step_type,
+        operation_settings=operation_settings,
     )
+    parsed_autofocus_settings = autofocus_settings(
+        settings=step_general_db.get("autofocus"),
+        general_settings=general_settings,
+        step_name=step_name,
+        step_type=step_type,
+        operation_settings=operation_settings,
+        stage_settings=stage_settings,
+    )
+
+    if general_settings.stage_update_mode != advance.StageUpdateMode.EVERY_SLICE and (
+        step_type in (tbt.StepType.EBSD, tbt.StepType.EDS, tbt.StepType.LASER)
+    ):
+        warnings.warn(
+            f"Step '{step_name}' is a '{step_type.value}' step with "
+            f"stage_update_mode '{general_settings.stage_update_mode.value}'. Its "
+            "scan box or pattern does not yet track the receding cut face."
+        )
 
     step_object = tbt.Step(
         type=step_type,
@@ -3782,6 +3834,39 @@ def step(
         stage=stage_settings,
         operation_settings=operation_settings,
         alignment_settings=parsed_alignment_settings,
+        autofocus_settings=parsed_autofocus_settings,
     )
 
     return step_object
+
+
+def _fib_pattern_advance_apply(
+    *,
+    fib_settings: tbt.FIBSettings,
+    step_settings: dict,
+    general_settings: tbt.GeneralSettings,
+    step_name: str,
+    yml_format: tbt.YMLFormatVersion,
+) -> tbt.FIBSettings:
+    """Attach the validated `mill.pattern.advance` to a FIB step's pattern.
+
+    Needs the general stage_update_mode, which `fib()` does not receive, so it
+    runs in `step()`. The rules are `advance.pattern_advance_parse`.
+    """
+
+    pattern_db = (step_settings.get("mill") or {}).get("pattern") or {}
+    _version_1_3_keys_reject(
+        settings=pattern_db,
+        keys=("advance",),
+        where=f"Step '{step_name}' mill.pattern",
+        yml_format=yml_format,
+    )
+    pattern_advance = advance.pattern_advance_parse(
+        settings=pattern_db.get("advance"),
+        mode=general_settings.stage_update_mode,
+        pattern_is_box=fib_settings.pattern.type != tbt.FIBPatternType.SELECTED_AREA,
+        step_name=step_name,
+    )
+    return fib_settings._replace(
+        pattern=fib_settings.pattern._replace(advance=pattern_advance)
+    )

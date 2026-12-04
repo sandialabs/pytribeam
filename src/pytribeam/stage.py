@@ -142,6 +142,7 @@ __all__ = [
     "user_to_encoder_position",
     "rotation_side_adjustment",
     "target_position",
+    "stage_slice_number",
     "safe",
     "axis_translational_in_range",
     "axis_angular_in_range",
@@ -166,6 +167,7 @@ import numpy as np
 # 3rd party module
 
 # Local scripts
+import pytribeam.advance as advance
 import pytribeam.constants as cs
 from pytribeam.constants import Conversions
 import pytribeam.insertable_devices as devices
@@ -934,6 +936,36 @@ def _bad_axes_message(
     return error_msg
 
 
+def stage_slice_number(
+    *,
+    slice_number: int,
+    general_settings: tbt.GeneralSettings,
+) -> int:
+    """Return the slice number to pass to `target_position` for this slice.
+
+    `every_slice` returns `slice_number` unchanged, so the verified +Z stage
+    math runs exactly as before. `never` returns 1: the stage stays at each
+    step's initial position, and the beam side takes the whole advance.
+
+    ## Raises
+
+    - `NotImplementedError`: If `stage_update_mode` is `interval`. The
+      configuration validates, but interval stage moves are not built yet.
+    """
+    mode = general_settings.stage_update_mode
+    if mode == tbt.StageUpdateMode.INTERVAL:
+        raise NotImplementedError(
+            "stage_update_mode 'interval' validates but does not run yet. Use "
+            "'every_slice' or 'never'."
+        )
+    return advance.stage_slice_number(
+        slice_number=slice_number,
+        slice_thickness_um=general_settings.slice_thickness_um,
+        mode=mode,
+        interval_um=general_settings.stage_update_interval_um,
+    )
+
+
 def step_start_position(
     microscope: tbt.Microscope,
     slice_number: int,
@@ -955,10 +987,16 @@ def step_start_position(
     ## Returns
 
     - `bool`: True if the stage is moved to the starting position successfully.
+
+    ## Raises
+
+    - `NotImplementedError`: If `stage_update_mode` is `interval`.
     """
     position = target_position(
         operation.stage,
-        slice_number=slice_number,
+        slice_number=stage_slice_number(
+            slice_number=slice_number, general_settings=general_settings
+        ),
         slice_thickness_um=general_settings.slice_thickness_um,
     )
     print("\tMoving to following position:")

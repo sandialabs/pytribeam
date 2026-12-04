@@ -53,17 +53,21 @@ __all__ = [
     "analyze_template_match_folder",
     "write_template_match_batch_csv",
     "plot_template_match_batch_differences",
+    "AlignmentSettings",
+    "settings_parse",
 ]
 
 import csv
 import re
 from pathlib import Path
-from typing import Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 import numpy as np
 from PIL import Image, ImageDraw
 from skimage.feature import match_template
 
-import pytribeam.constants as cs
+# This module must not import pytribeam.constants or pytribeam.types: both pull
+# in AutoScript, and detached tests import this module without it.
+_M_TO_UM = 1.0e6
 
 
 class ShiftPx(NamedTuple):
@@ -98,7 +102,7 @@ class ShiftDistanceM(NamedTuple):
     def magnitude_um(self) -> float:
         """Euclidean displacement magnitude in micrometers."""
 
-        return self.magnitude_m * cs.Conversions.M_TO_UM
+        return self.magnitude_m * _M_TO_UM
 
 
 class TemplateMatchSettings(NamedTuple):
@@ -1013,3 +1017,212 @@ def measure_template_offset(
         debug_image_path=debug_image_path,
         debug_heatmap_path=debug_heatmap_path,
     )
+
+
+# --- YAML configuration (config_file_version 1.3) ---------------------------
+
+
+class AlignmentSettings(NamedTuple):
+    """Template-matching alignment settings for one step (``step_general.alignment``).
+
+    The guide page ``config_file/steps/general`` is the specification for every
+    field, default, and error. ``max_beam_shift_um`` is ``None`` after parsing
+    when the YAML leaves it ``null``; ``factory.step`` replaces it with the
+    beam's physical limit read from the microscope.
+    """
+
+    enabled: bool = False
+    reference_image_path: Optional[Path] = None
+    reference_patch_path: Optional[Path] = None
+    match_threshold: float = 0.85
+    max_pixel_shift: float = 2.0
+    max_iterations: int = 3
+    max_beam_shift_um: Optional[float] = None
+    max_residual_for_pattern_shift_um: Optional[float] = None
+    use_beam_shift: bool = True
+    use_pattern_shift: bool = False
+    save_debug_images: bool = True
+    debug_dir: Optional[Path] = None
+
+
+_ALIGNMENT_KEYS = (
+    "enabled",
+    "reference_image_path",
+    "reference_patch_path",
+    "match_threshold",
+    "max_pixel_shift",
+    "max_iterations",
+    "max_beam_shift_um",
+    "max_residual_for_pattern_shift_um",
+    "use_beam_shift",
+    "use_pattern_shift",
+    "save_debug_images",
+    "debug_dir",
+)
+
+
+def settings_parse(
+    *,
+    settings: Optional[Dict[str, Any]],
+    exp_dir: Path,
+    step_name: str,
+    step_is_fib: bool,
+) -> AlignmentSettings:
+    """Validate a ``step_general.alignment`` dictionary and return its settings.
+
+    ``None`` or an empty dictionary means alignment is disabled. Unknown keys
+    raise ``ValueError``. YAML ``null`` for an optional key means its default.
+    Reference files must exist. ``use_pattern_shift`` defaults to true for FIB
+    steps and false otherwise; true on a non-FIB step raises ``ValueError``.
+    """
+
+    where = f"In step '{step_name}', alignment"
+    if settings is None:
+        return AlignmentSettings()
+    if not isinstance(settings, dict):
+        raise ValueError(f"{where} must be a mapping, not {type(settings).__name__}.")
+    unknown = sorted(set(settings) - set(_ALIGNMENT_KEYS))
+    if unknown:
+        raise ValueError(
+            f"{where} has unknown keys {unknown}. Allowed keys: {list(_ALIGNMENT_KEYS)}."
+        )
+
+    enabled = settings.get("enabled")
+    if enabled is None:
+        enabled = False
+    _bool_check(value=enabled, name=f"{where}.enabled")
+    if not enabled:
+        return AlignmentSettings()
+
+    defaults = AlignmentSettings()
+
+    def get(key):
+        value = settings.get(key)
+        return getattr(defaults, key) if value is None else value
+
+    reference_image_path = _path_existing(
+        value=settings.get("reference_image_path"),
+        name=f"{where}.reference_image_path",
+    )
+    reference_patch_path = _path_existing(
+        value=settings.get("reference_patch_path"),
+        name=f"{where}.reference_patch_path",
+    )
+
+    match_threshold = _number_check(
+        value=get("match_threshold"),
+        name=f"{where}.match_threshold",
+        minimum=0.0,
+        maximum=1.0,
+    )
+    max_pixel_shift = _number_check(
+        value=get("max_pixel_shift"), name=f"{where}.max_pixel_shift", minimum=0.0
+    )
+    max_iterations = get("max_iterations")
+    if (
+        not isinstance(max_iterations, int)
+        or isinstance(max_iterations, bool)
+        or max_iterations < 1
+    ):
+        raise ValueError(
+            f"{where}.max_iterations must be an integer of 1 or greater, but "
+            f"{max_iterations!r} was provided."
+        )
+
+    max_beam_shift_um = settings.get("max_beam_shift_um")
+    if max_beam_shift_um is not None:
+        max_beam_shift_um = _number_check(
+            value=max_beam_shift_um,
+            name=f"{where}.max_beam_shift_um",
+            minimum=0.0,
+            minimum_inclusive=False,
+        )
+    max_residual_um = settings.get("max_residual_for_pattern_shift_um")
+    if max_residual_um is not None:
+        max_residual_um = _number_check(
+            value=max_residual_um,
+            name=f"{where}.max_residual_for_pattern_shift_um",
+            minimum=0.0,
+        )
+
+    use_beam_shift = get("use_beam_shift")
+    _bool_check(value=use_beam_shift, name=f"{where}.use_beam_shift")
+    use_pattern_shift = settings.get("use_pattern_shift")
+    if use_pattern_shift is None:
+        use_pattern_shift = step_is_fib
+    _bool_check(value=use_pattern_shift, name=f"{where}.use_pattern_shift")
+    if use_pattern_shift and not step_is_fib:
+        raise ValueError(
+            f"{where}.use_pattern_shift is true, but pattern shifting applies only "
+            "to fib steps. Set it to false or remove it."
+        )
+    save_debug_images = get("save_debug_images")
+    _bool_check(value=save_debug_images, name=f"{where}.save_debug_images")
+
+    debug_dir = settings.get("debug_dir")
+    if debug_dir is None:
+        debug_dir = Path(exp_dir) / "alignment_debug" / step_name
+    elif isinstance(debug_dir, (str, Path)):
+        debug_dir = Path(debug_dir)
+    else:
+        raise ValueError(
+            f"{where}.debug_dir must be a path string, but {debug_dir!r} was provided."
+        )
+
+    return AlignmentSettings(
+        enabled=True,
+        reference_image_path=reference_image_path,
+        reference_patch_path=reference_patch_path,
+        match_threshold=float(match_threshold),
+        max_pixel_shift=float(max_pixel_shift),
+        max_iterations=max_iterations,
+        max_beam_shift_um=(
+            None if max_beam_shift_um is None else float(max_beam_shift_um)
+        ),
+        max_residual_for_pattern_shift_um=(
+            None if max_residual_um is None else float(max_residual_um)
+        ),
+        use_beam_shift=use_beam_shift,
+        use_pattern_shift=use_pattern_shift,
+        save_debug_images=save_debug_images,
+        debug_dir=debug_dir,
+    )
+
+
+def _bool_check(*, value, name: str) -> None:
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be true or false, but {value!r} was provided.")
+
+
+def _number_check(
+    *,
+    value,
+    name: str,
+    minimum: Optional[float] = None,
+    maximum: Optional[float] = None,
+    minimum_inclusive: bool = True,
+) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValueError(f"{name} must be a number, but {value!r} was provided.")
+    if minimum is not None:
+        if (minimum_inclusive and value < minimum) or (
+            not minimum_inclusive and value <= minimum
+        ):
+            relation = ">=" if minimum_inclusive else ">"
+            raise ValueError(
+                f"{name} must be {relation} {minimum}, but {value} was provided."
+            )
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}, but {value} was provided.")
+    return value
+
+
+def _path_existing(*, value, name: str) -> Path:
+    if value is None:
+        raise ValueError(f"{name} is required when alignment is enabled.")
+    if not isinstance(value, (str, Path)):
+        raise ValueError(f"{name} must be a path string, but {value!r} was provided.")
+    path = Path(value)
+    if not path.is_file():
+        raise ValueError(f"{name} does not exist: {path}")
+    return path

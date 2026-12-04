@@ -13,17 +13,23 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 |---|---|---|---|---|---|
 | 0 | Notes, `AGENTS.md`, GUI double-call fix | done, committed (56a2817) | none (7-line deletion) | not run | not run |
 | 1 | Guide: YAML 1.3 spec, example file, sign conventions | done, committed (04abeaf) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
-| 2 | `advance.py`: stage/beam split, pattern offset, WD factor $k$ | done, not wired in (Blocks 4 and 6) | 78 detached in `tests/test_advance.py`; 8 of 8 mutations caught | n/a (pure) | n/a (pure) |
-| 3 | types + factory for YAML 1.3 | not started | | | |
+| 2 | `advance.py`: stage/beam split, pattern offset, WD factor $k$ | done, committed (672809e) | 78 detached in `tests/test_advance.py`; 8 of 8 mutations caught | n/a (pure) | n/a (pure) |
+| 3 | types + factory for YAML 1.3; stage moves follow `stage_update_mode` | done, ready to commit | 180 detached (`test_advance`, `test_autofocus`, `test_alignment`); 17 simulated in `test_factory.py`, 3 in `test_stage.py`, 1 GUI test; 9 of 9 mutations caught | 739 of 739 pass (737 in the full run, plus the 2 fixed tests re-run: 7 of 7 matched pass) | not run |
 | 4 | `autofocus.py` registry and `sobel_bounded` | not started | | | |
 | 5 | Alignment control loop in `alignment.py`, h5 logging | not started | | | |
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
 
-Test count in the sandbox: 102 pass (78 `test_advance.py`, plus `test_command_line.py` and `test__package_metadata.py`). The other 23 test files fail to collect here, because the sandbox has no `numpy` or AutoScript. The simulated tier has not run for Blocks 0 to 2.
+Test count in the sandbox: 204 pass. That is 118 `test_advance.py`, 35 `test_autofocus.py`, 27 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
+The other 23 test files fail to collect here, because the sandbox has no AutoScript.
+With a throwaway AutoScript stub (see `AGENTS.md`), `tests/gui/test_gui_experiment_controller.py` passes 64 of 64, and `test_factory.py` and `test_stage.py` collect 39 and 19 tests. The stub does not stand in for the simulator.
+The simulated tier first ran on Block 3 (offline machine, Python 3.8.12, 2026-12-03): 737 passed, 2 failed, 35 skipped (hardware only), 774 collected.
+Both failures were test defects. After the fix, a re-run of the 7 tests matching `-k "test_fib or above_physical_limit"` passed 7 of 7.
 
 ## Results
 
-No new measurements yet.
+- **Beam-shift limit on the simulator: $10^6$ µm (±1 m)**, read by `factory.beam_shift_limit_um` (offline machine, 2026-12-03). The user measured ±1 m on both electron and ion beams in the simulator, so the code reads the property correctly, and the unit is meters.
+  Expected on the microscope, as reported by the user and not yet read by pytribeam: about ±50 µm for the electron beam and ±25 µm for the ion beam. `TestBeamShiftLimit.test_hardware_limit_is_tens_of_microns` reads it.
+  *Correction:* the agent first called 1 m "not a physical value" and suspected a placeholder or the wrong unit. The simulator reports 1 m by design.
 Baseline claims carried from the code, not re-measured:
 
 - The +Z laser stage math is verified on hardware (user, 2026-12-03).
@@ -68,6 +74,15 @@ Baseline claims carried from the code, not re-measured:
 
 18. **pytribeam computes $k = |\sin(s\,\varphi + T)|$ for electron-beam autofocus.** `wd_change_per_advance: null` (the default) means computed; a number overrides it. Ion-beam image steps and `ebeam_normal` steps must set a number. (User confirmed assumptions 1 to 3 and the sign, 2026-12-03.)
     Sign: the e-beam autofocus WD increases over slices with fixed stage positions, as the cut face recedes from the beam (user, hardware). This holds for any visible face, because the beam sees the face from the open trench side.
+19. **`stage_update_mode` is optional at 1.3 and defaults to `every_slice`.** The GUI configurator writes the newest version, `max(VERSIONS)`, without the new keys. A required key would break every file the GUI saves. (Agent, Block 3.)
+20. **`sectioning_axis: FIB_SS` is rejected at every version.** The error names `config_file_version 1.3` with `stage_update_mode: never`. No released file used FIB_SS (decision 10). (Agent, Block 3.)
+21. **`general.EDAX_settings` is optional unless `EBSD_OEM` or `EDS_OEM` is `EDAX`.** Before Block 3, every file at 1.1 or later went through the EDAX connection check, even with no EDAX detector. This was a pre-existing bug, and it blocked the 1.3 example file. (Agent, Block 3.)
+22. **Stage moves follow `stage_update_mode` from Block 3 on.** `stage.stage_slice_number` maps slice $n$ to $m = S_n/t + 1$ and passes $m$ to the unchanged `stage.target_position`.
+    `every_slice` gives $m = n$, so the verified +Z math runs exactly as before (detached test: slices 1 to 400; simulated test: the `test_pretilt` numbers). `never` gives $m = 1$. `interval` raises `NotImplementedError` (decision 2).
+    Without this change, a `never` file run from the GUI would have moved the stage every slice. `workflow_fib_ss` used to skip the move through the FIB_SS branch of `target_position`, and Block 3 rejects FIB_SS. (Agent, Block 3.)
+23. **Bridges until Block 6.** The CLI (`workflow.run_experiment_cli`) raises `NotImplementedError` for any mode other than `every_slice`, because only the GUI runner dispatches `never` steps to `workflow_fib_ss.perform_fibss_step`.
+    `image.image_operation` still runs the hard-coded autofocus values when `step_general.autofocus.enabled` is true. Block 4 replaces them with the parsed settings. (Agent, Block 3.)
+24. **Config parsing stays in two styles until the 1.0 version lock-down.** The Block 3 parsers move to `schema` then (pre-1.0 cleanup item 2). (User, 2026-12-03.)
 
 ## Open questions
 
@@ -81,11 +96,12 @@ Baseline claims carried from the code, not re-measured:
 5. The residual pattern-shift sign ($-\Delta y_\text{image}$) is unverified. It needs a deliberate known pattern shift on hardware.
 6. *(Resolved: decision 10.)*
 7. Should `offset_slices` stay, or does the YAML pattern center cover it?
+8. Does `factory.beam_shift_limit_um` read about 50 µm (electron) and 25 µm (ion) on the microscope? The unit (meters) and the simulator value (±1 m) are confirmed. On the simulator, `max_beam_shift_um: null` sets no practical limit.
 
 ## Path forward
 
-1. Block 1 review is applied (decisions 12 to 15). The user commits Block 0 and Block 1.
-2. Blocks 2 to 6, one at a time, each ending with tests and a proposed commit.
+1. The user runs the simulated tier for Block 3 and commits it.
+2. Blocks 4 to 6, one at a time, each ending with tests and a proposed commit.
 3. After Block 6: a hardware session to check open questions 3 and 5.
 
 ## Pre-1.0 cleanup (release blockers, not started)
@@ -95,8 +111,13 @@ Before the 1.0 release:
 
 1. Tie the YAML version to the software version.
 2. Make every schema reject unknown keys (`ignore_extra_keys=True` is used throughout `factory.py`).
+   **Unify config parsing in the same pass.** Today two styles coexist:
+   - `factory.py` validates with the `schema` package (`Schema(..., ignore_extra_keys=True)`, 19 places). The package exists to avoid hand-written checks and to keep one consistent approach.
+   - The Block 3 parsers check by hand: `advance.stage_update_parse`, `advance.pattern_advance_parse`, `alignment.settings_parse`, and `autofocus.settings_parse`. The agent chose this for specific error messages, without flagging that it departs from the repo pattern.
+   Plan: rewrite the Block 3 parsers with `Schema(..., ignore_extra_keys=False)`. Keep them in the AutoScript-free modules, so detached tests still cover them (62 tests in `test_alignment.py` and `test_autofocus.py`, plus the parse tests in `test_advance.py`). Keep the microscope- and step-dependent checks in `factory.py`.
+   Deferred to the version lock-down for 1.0 (user, 2026-12-03). New YAML blocks added before then follow the Block 3 style, so only one pass converts them.
 3. Apply the `AGENTS.md` Python style repo-wide: noun module names, noun-first function names, keyword-only arguments.
-4. Fix doc drift. *Done in Block 1:* the general page now says `stage_translational_tol_um`, and the configuration page lists versions 1.0 to 1.3.
+4. Fix doc drift. *Done in Block 1:* the general page now says `stage_translational_tol_um`, and the configuration page lists versions 1.0 to 1.3. *Done in Block 3:* the general page documents `EDAX_settings`.
    *Still open:* the general page describes a non-Z pre-tilt limit (`pre_tilt_limit_deg_non_Z_sectioning`) that the code no longer enforces (factory.py:2346-2353 is commented out).
 5. Fix the `"EDS_OEMexp_dir"` merged-key typo in `YMLFormatVersion.V_1_1` (types.py:2244).
 6. Remove the duplicate `get_available_detector_*` and `get_available_insertable_*` functions in image.py (defined at :150-302 and again at :409-526).
@@ -127,3 +148,16 @@ How to stage this cleanup is still open. It needs its own discussion.
 - The user clarified that FIB-only runs often cannot tilt the face toward the e-beam. Drafted the cut-face incidence derivation from the verified +Z stage move, and checked it numerically against the three reference-frame cases. Recorded as decision 16, with open question 3 asking for review.
 - Made autofocus on a FIB step a validation error (decision 17).
 - The user confirmed the cut-face assumptions and the sign ($k > 0$: the e-beam WD increases over slices). Added `advance.wd_change_per_advance` with 18 detached tests. Four mutations (rotation side ignored, cos for sin, tilt sign flipped, abs dropped) each failed 2 to 9 tests. The guide default is now `null`, which means computed (decision 18).
+- Block 3: wired YAML 1.3 into `types.py` and `factory.py`.
+  New parsers: `advance.stage_update_parse`, `advance.pattern_advance_parse`, `alignment.settings_parse`, and `autofocus.settings_parse` (new module `autofocus.py`). Each one rejects unknown keys.
+  `factory.alignment_settings` and `factory.autofocus_settings` add the step-type rules, the physical beam-shift limit, and the computed $k$. `StepAlignmentSettings` and the old validators are gone.
+  Fixed the EDAX check (decision 21). `alignment.py` dropped its `constants` import. Before that, `AGENTS.md` wrongly called it AutoScript-free.
+  Routed stage moves through `stage.stage_slice_number` (decision 22) and blocked `never` on the CLI (decision 23).
+  Tests: 102 new detached tests (`test_advance` 78 → 118, plus 35 `test_autofocus` and 27 `test_alignment`), 17 simulated in `TestConfigVersion13`, 3 simulated in `TestStageSliceNumber`, and 1 GUI test.
+  Mutations: 6 in the parsers, 2 in `stage_slice_number`, and 1 in the GUI plan. Each failed 1 to 10 tests.
+  The AutoScript `beam_shift.limits` call in `factory.beam_shift_limit_um` reads ±1 m on the simulator, which matches the user's measurement. The microscope value is still unread (open question 8).
+- Simulated tier, first Block 3 run: 2 of 774 tests failed. Both were test defects.
+  `TestStepFactory.test_fib` compared `factory.fib` output (no advance) with `factory.step` output (default `PatternAdvance()` attached). The test now asserts the default advance, then compares the rest.
+  `test_image_alignment_above_physical_limit` used a fixed 1e6 µm, which equals the simulator's limit. The test now reads the limit, accepts the limit itself, and rejects 1.01 times the limit.
+  Correction: the Block 3 report called the `test_factory.py` lint findings "4 F401". There are 7 (4 F401, 1 E711, 2 E712), all present in HEAD.
+  Re-run after the fix: 7 of 7 passed. The filter matched 7 tests, not the 3 the agent predicted, because `test_fib` is also a prefix of `test_fib_ss_*` and `test_fib_never_*`.

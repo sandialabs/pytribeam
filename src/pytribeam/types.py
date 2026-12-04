@@ -238,7 +238,12 @@ __all__ = [
     "EBSDSettings",
     "EDSSettings",
     # Workflow and configuration settings
-    "StepAlignmentSettings",
+    # (re-exported from AutoScript-free modules; config_file_version 1.3)
+    "StageUpdateMode",
+    "PatternAxis",
+    "PatternAdvance",
+    "AlignmentSettings",
+    "AutofocusSettings",
     "CustomSettings",
     "GeneralSettings",
     "StepType",
@@ -252,7 +257,12 @@ __all__ = [
 from enum import Enum, IntEnum
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import List, NamedTuple, Union, Mapping
+from typing import List, NamedTuple, Optional, Union, Mapping
+
+# AutoScript-free pytribeam modules that own the config_file_version 1.3 records
+from pytribeam.advance import PatternAdvance, PatternAxis, StageUpdateMode
+from pytribeam.alignment import AlignmentSettings
+from pytribeam.autofocus import AutofocusSettings
 
 import autoscript_sdb_microscope_client._dynamic_object_proxies as as_dynamics
 import autoscript_sdb_microscope_client.enumerations as as_enums
@@ -1165,30 +1175,6 @@ class StageTolerance(NamedTuple):
     angular_deg: float
 
 
-class StepAlignmentSettings(NamedTuple):
-    """Optional fiducial/template-matching settings attached to a workflow step.
-
-    ``enabled`` is the single flag the workflow should check before performing
-    alignment. Other fields can be set per step or left as ``None`` to fall back
-    to experiment-level FIB-SS defaults.
-    """
-
-    enabled: bool = False
-    reference_image_path: Path = None
-    reference_patch_path: Path = None
-    match_threshold: float = None
-    max_pixel_shift: float = None
-    max_iterations: int = None
-    stage_move_threshold_um: float = None
-    max_beam_shift_um: float = None
-    max_residual_for_pattern_shift_um: float = None
-    use_beam_shift: bool = True
-    use_stage_recenter: bool = True
-    use_pattern_shift: bool = True
-    save_debug_images: bool = True
-    debug_dir: Path = None
-
-
 class StepType(Enum):
     """
     Specific step types supported for data collection.
@@ -1509,6 +1495,8 @@ class GeneralSettings(NamedTuple):
     - `exp_dir` (`Path`): The experiment directory.
     - `h5_log_name` (`str`): The HDF5 log file name.
     - `step_count` (`int`): The step count.
+    - `stage_update_mode` (`StageUpdateMode`): How often the stage updates (version 1.3; `every_slice` for earlier files).
+    - `stage_update_interval_um` (`float`): The advance between stage updates in micrometers, for `interval` only.
 
     ## Properties
 
@@ -1529,6 +1517,8 @@ class GeneralSettings(NamedTuple):
     step_count: int
     email_update_settings: EmailUpdateConfig = None
     EDAX_settings: EDAXConfig = None
+    stage_update_mode: StageUpdateMode = StageUpdateMode.EVERY_SLICE
+    stage_update_interval_um: Optional[float] = None
 
     @property
     def log_filepath(self) -> Path:
@@ -1800,6 +1790,7 @@ class FIBPattern(NamedTuple):
     - `application` (`str`): The application name.
     - `type` (`FIBPatternType`): The pattern type.
     - `geometry` (`Union[FIBRectanglePattern, FIBRegularCrossSection, FIBCleaningCrossSection, FIBStreamPattern]`): The pattern geometry.
+    - `advance` (`PatternAdvance`): How the pattern center moves per slice (version 1.3). `None` for selected_area patterns.
     """
 
     application: str
@@ -1810,6 +1801,7 @@ class FIBPattern(NamedTuple):
         FIBCleaningCrossSection,
         FIBStreamPattern,
     ]
+    advance: Optional[PatternAdvance] = None
 
 
 class FIBSettings(NamedTuple):
@@ -2092,7 +2084,8 @@ class Step(NamedTuple):
     - `frequency` (`int`): The step frequency.
     - `stage` (`StageSettings`): The stage settings.
     - `operation_settings` (`Union[CustomSettings, EBSDSettings, EDSSettings, ImageSettings, FIBSettings, LaserSettings]`): The operation settings for the step.
-    - `alignment_settings` (`StepAlignmentSettings`): Optional template-matching/fiducial alignment settings for this step.
+    - `alignment_settings` (`AlignmentSettings`): Template-matching alignment settings for this step (version 1.3).
+    - `autofocus_settings` (`AutofocusSettings`): Autofocus settings for this step (version 1.3).
     """
 
     type: StepType
@@ -2108,7 +2101,8 @@ class Step(NamedTuple):
         FIBSettings,
         LaserSettings,
     ]
-    alignment_settings: StepAlignmentSettings = None
+    alignment_settings: AlignmentSettings = AlignmentSettings()
+    autofocus_settings: AutofocusSettings = AutofocusSettings()
 
 
 class ExperimentSettings(NamedTuple):
@@ -2176,6 +2170,9 @@ class YMLFormatVersion(YMLFormat, Enum):
     ## Attributes
 
     - `V_1_0` (`YMLFormat`): Version 1.0 of the YAML format.
+    - `V_1_1` (`YMLFormat`): Adds `EDAX_settings`.
+    - `V_1_2` (`YMLFormat`): Adds `email_update_settings`.
+    - `V_1_3` (`YMLFormat`): Adds `stage_update_mode`, `stage_update_interval_um`, and the step `alignment`, `autofocus`, and FIB `pattern.advance` blocks.
     """
 
     V_1_0 = YMLFormat(
@@ -2294,6 +2291,57 @@ class YMLFormatVersion(YMLFormat, Enum):
             "step_count": int,
             "email_updates": EmailUpdateConfig,
             "EDAX_settings": EDAXConfig,
+        },
+        step_count_key="step_count",
+        # step settings
+        step_section_key="steps",
+        step_general_key="step_general",
+        step_type_key="step_type",
+        step_frequency_key="frequency",
+        step_stage_settings_key="stage",
+        step_general_settings={
+            "step_number": int,
+            "step_type": StepType,
+            "frequency": int,
+            "stage": StagePositionUser,
+        },
+        image_step_settings={
+            "beam_type": BeamType,
+            "beam_settings": BeamSettings,
+            "detector": Detector,
+            "scan": Scan,
+            "bit_depth": ColorDepth,
+            "tiling_settings": ImageTileSettings,
+        },
+        # custom_step_settings={
+        #     "script_path": Path,
+        #     "executable_path": Path,
+        # }
+    )
+    V_1_3 = YMLFormat(
+        version=1.3,
+        # general settings
+        general_section_key="general",
+        non_step_section_count=2,
+        step_number_key="step_number",
+        general_exp_settings={
+            "slice_thickness_um": float,
+            "max_slice_num": int,
+            "pre_tilt_deg": float,
+            "sectioning_axis": SectioningAxis,
+            "stage_translational_tol_um": float,
+            "stage_angular_tol_deg": float,
+            "connection_host": str,
+            "connection_port": int,
+            "EBSD_OEM": ExternalDeviceOEM,
+            "EDS_OEM": ExternalDeviceOEM,
+            "exp_dir": Path,
+            "h5_log_name": str,
+            "step_count": int,
+            "email_updates": EmailUpdateConfig,
+            "EDAX_settings": EDAXConfig,
+            "stage_update_mode": StageUpdateMode,
+            "stage_update_interval_um": float,
         },
         step_count_key="step_count",
         # step settings

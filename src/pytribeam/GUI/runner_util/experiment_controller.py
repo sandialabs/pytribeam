@@ -381,9 +381,11 @@ class ExperimentController:
             True if step succeeded, False if error occurred
         """
         try:
+            # Bridge until Block 6 merges the loops: config 1.3 selects the
+            # FIB-only path with stage_update_mode 'never'.
             if (
-                experiment_settings.general_settings.sectioning_axis
-                == tbt.SectioningAxis.FIB_SS
+                experiment_settings.general_settings.stage_update_mode
+                == tbt.StageUpdateMode.NEVER
             ):
                 workflow_fib_ss.perform_fibss_step(
                     slice_number, step_index, experiment_settings
@@ -696,7 +698,9 @@ class ExperimentController:
                 ),
                 target_position=stage.target_position(
                     operation.stage,
-                    slice_number=slice_number,
+                    slice_number=stage.stage_slice_number(
+                        slice_number=slice_number, general_settings=general_settings
+                    ),
                     slice_thickness_um=general_settings.slice_thickness_um,
                 ),
                 step_runs_on_slice=(slice_number - 1) % operation.frequency == 0,

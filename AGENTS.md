@@ -33,6 +33,7 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 - The user runs the `simulated` tier on an offline machine and the `hardware` tier on the microscope.
   Give the exact command and say which line of output to paste back.
 - The sandbox Python is 3.14 with no `uv`, `numpy`, or AutoScript. Install the pinned ruff (`pip install ruff==0.15.11`, the `uv.lock` version) and pytest, then call `python3 -m pytest`. Newer ruff versions enable extra default rules that the repo does not follow.
+- Optional: `pip install numpy scikit-image pillow h5py pandas schema pyyaml matplotlib scipy opencv-python-headless` and a throwaway AutoScript stub package outside the repo (for example `/tmp/as_stub`) let `types` and `factory` import, so you can collect simulated tests and call parsers against a fake microscope. This is a smoke check only. It does not replace the simulated tier, and the stub is never committed.
 - Python support is 3.8 to 3.11 (`pyproject.toml`). Do not use `match`, `X | Y` unions at run time, or 3.9+ builtins generics outside annotations.
 
 ## Layout
@@ -43,8 +44,9 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 - `src/pytribeam/stage.py`: stage moves and per-slice target positions.
 - `src/pytribeam/image.py`, `fib.py`, `laser.py`, `insertable_devices.py`: hardware operations.
 - `src/pytribeam/advance.py`: the stage/beam split of each slice's advance and the FIB pattern offset (AutoScript-free).
-- `src/pytribeam/alignment.py`: template matching and shift conversion (AutoScript-free).
-- `src/pytribeam/auto_functions.py`: the first autofocus routine (to be replaced by `autofocus.py`).
+- `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, and shift conversion (AutoScript-free since Block 3).
+- `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser and the `METHODS` registry (AutoScript-free).
+- `src/pytribeam/auto_functions.py`: the first autofocus routine (to be ported into `autofocus.py`).
 - `src/pytribeam/workflow_fib_ss.py`: the FIB-only minimum working example (to be folded into `workflow.py`).
 - `src/pytribeam/log.py`: the HDF5 experiment log.
 - `src/pytribeam/GUI/`: the Tk GUI (configurator and runner).

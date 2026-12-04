@@ -835,6 +835,15 @@ def run_experiment_cli(
 
     experiment_settings = setup_experiment(yml_path=yml_path)
 
+    # Until the slice loop merges (Block 6), only the GUI runner advances FIB
+    # patterns and runs alignment for stage_update_mode 'never'.
+    mode = experiment_settings.general_settings.stage_update_mode
+    if mode != tbt.StageUpdateMode.EVERY_SLICE:
+        raise NotImplementedError(
+            f"The command line runs only stage_update_mode 'every_slice', but "
+            f"'{mode.value}' was provided. Run this file from the GUI."
+        )
+
     # warn user of any EBSD/EDS lack of control
     warning_text = """is not enabled, you will not have access to safety
     checking and these modalities during data collection. Please ensure 

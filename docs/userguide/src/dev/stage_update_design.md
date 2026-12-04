@@ -254,14 +254,19 @@ The guide pages are now the specification for every key, default, and error:
   - `advance.interval_slices(*, slice_thickness_um, interval_um) -> int` returns $k$. It rejects an interval that is not a whole multiple within a relative tolerance of $10^{-9}$, which absorbs YAML float rounding (0.3 / 0.1 = 2.9999999999999996).
   - `advance.split(*, slice_number, slice_thickness_um, mode, interval_um=None) -> AdvanceSplit`.
   - `advance.pattern_offset_um(*, advance_split, slice_thickness_um, pattern_advance) -> PatternOffset`, the nominal offset without the alignment residual.
-  - Not yet wired in: `stage.target_position` and the FIB operation start calling it in Block 6, once `GeneralSettings` carries the mode (Block 3).
-- `autofocus.py` (new): the `METHODS` registry, `autofocus.run`, and `sobel_bounded` ported from `auto_functions.py`.
-  A new routine registers by name and declares its own parameter schema.
-- `alignment.py`: gains the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
+  - `advance.wd_change_per_advance(*, pre_tilt_deg, stage_tilt_deg, rotation_side_sign) -> float`, $k = |\sin(s\varphi + T)|$.
+  - **Block 3:** `advance.stage_update_parse(*, mode_value, interval_um, slice_thickness_um)` and `advance.pattern_advance_parse(*, settings, mode, pattern_is_box, step_name)`, the strict YAML parsers for the general keys and `mill.pattern.advance`.
+  - **Block 3:** `advance.stage_slice_number(*, slice_number, slice_thickness_um, mode, interval_um=None) -> int` returns $m = S_n/t + 1$. `stage.stage_slice_number(*, slice_number, general_settings)` passes $m$ to the unchanged `stage.target_position`, so `every_slice` keeps $m = n$ and `never` uses $m = 1$. It raises `NotImplementedError` for `interval`. `stage.step_start_position` and the GUI stage-move planner call it.
+  - Not yet wired in: the FIB operation calls `pattern_offset_um` in Block 6. Until then `workflow_fib_ss` computes the same offset (tested against it for slices 1 to 50).
+- `autofocus.py` (new; **parser built in Block 3**): `AutofocusMethod`, `WDGuess`, `SobelBoundedSettings`, `AutofocusSettings`, the `METHODS` registry (method → settings record and parser), and `autofocus.settings_parse(*, settings, step_name)`.
+  A new routine registers by name and declares its own parameter parser. Block 4 adds `autofocus.run` and the `sobel_bounded` routine ported from `auto_functions.py`.
+- `alignment.py`: **Block 3** dropped its `constants` import, so it no longer pulls in AutoScript through `types`. Before Block 3, `AGENTS.md` called it AutoScript-free, and that was wrong.
+  It gained `AlignmentSettings` and `alignment.settings_parse(*, settings, exp_dir, step_name, step_is_fib)`. Block 5 adds the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
 - `workflow.py`: one `perform_step` with optional hooks in a fixed order:
   retract → stage move (mode-aware) → alignment → autofocus → operation.
   This is the order of the minimum working example: alignment images are taken with autofocus off, at the configured WD, and autofocus runs inside the step's own image.
-- `workflow_fib_ss.py`: deleted once Block 6 lands.
+- `factory.py` (**Block 3**): `alignment_settings`, `autofocus_settings`, and `beam_shift_limit_um` add the microscope- and step-dependent checks on top of the pure parsers: the step-type rules, the physical beam-shift limit, and the computed $k$.
+- `workflow_fib_ss.py`: deleted once Block 6 lands. Until then it reads the pattern advance from `mill.pattern.advance`, and the GUI runner dispatches to it when `stage_update_mode` is `never`.
 
 ### Stage recentering
 
@@ -272,4 +277,4 @@ Periodic stage moves belong to the `interval` stage-update mode, which moves the
 
 `alignment.max_beam_shift_um: null` means the physical limit of the step's beam. Validation reads that limit from the microscope, and rejects any configured value above it.
 The plan is to read the AutoScript `beam_shift.limits` property of the electron or ion beam. It reports a range per axis.
-**Unverified:** the sandbox has no AutoScript. Confirm the property name and units on the simulator in Block 3.
+`factory.beam_shift_limit_um` returns the smallest absolute bound over both axes, in µm. The bounds are in meters. The simulator reports ±1 m for both beams (Block 3, confirmed by the user). The microscope is expected to report about ±50 µm (electron) and ±25 µm (ion); a hardware test checks it.

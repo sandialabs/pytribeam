@@ -797,7 +797,14 @@ class TestStepFactory:
             general_settings=general_settings,
             yml_format=yml_format,
         )
-        assert found_fib == step_fib_object.operation_settings
+        # factory.step attaches mill.pattern.advance; a 1.0 file with
+        # every_slice gets the default PatternAdvance() (y, +1, 0 slices).
+        assert step_fib_object.operation_settings.pattern.advance == (
+            tbt.PatternAdvance()
+        )
+        assert found_fib == step_fib_object.operation_settings._replace(
+            pattern=step_fib_object.operation_settings.pattern._replace(advance=None)
+        )
 
     @pytest.mark.simulated
     def test_custom(self, config_factory, tmp_path, general_settings, microscope):
@@ -887,3 +894,310 @@ class TestLimits:
         )
         selected_beam = ut.beam_type(specified_beam, microscope)
         assert factory.scan_limits(selected_beam)
+
+
+# ----------------------------------------------------------------------
+# config_file_version 1.3: stage update modes, alignment, autofocus, advance
+# ----------------------------------------------------------------------
+
+
+def _v13_load(config_factory, name, overrides, version=1.3):
+    """Write a named config with overrides and parse its general section."""
+    overrides = copy.deepcopy(overrides)
+    overrides.setdefault("config_file_version", version)
+    path = config_factory(name, overrides=overrides)
+    yml_format = ut.yml_format(version=version)
+    db = ut.yml_to_dict(
+        yml_path_file=path,
+        version=version,
+        required_keys=("general", "config_file_version"),
+    )
+    general_db = ut.general_settings(db, yml_format=yml_format)
+    general_settings = factory.general(general_db=general_db, yml_format=yml_format)
+    return db, yml_format, general_settings
+
+
+def _v13_step(microscope, db, yml_format, general_settings, step_number=1):
+    step_name, step_settings = ut.step_settings(
+        db,
+        step_number_key="step_number",
+        step_number_val=step_number,
+        yml_format=yml_format,
+    )
+    return factory.step(
+        microscope=microscope,
+        step_name=step_name,
+        step_settings=step_settings,
+        general_settings=general_settings,
+        yml_format=yml_format,
+    )
+
+
+def _v13_refs(tmp_path):
+    image_path = tmp_path / "ref.tif"
+    patch_path = tmp_path / "patch.tif"
+    image_path.write_bytes(b"x")
+    patch_path.write_bytes(b"x")
+    return {
+        "enabled": True,
+        "reference_image_path": str(image_path),
+        "reference_patch_path": str(patch_path),
+    }
+
+
+class TestBeamShiftLimit:
+    """factory.beam_shift_limit_um reads AutoScript beam_shift.limits (meters)."""
+
+    @staticmethod
+    def _limits_um(microscope):
+        return {
+            name: factory.beam_shift_limit_um(
+                microscope=microscope, beam=beam_type(settings=None)
+            )
+            for name, beam_type in (
+                ("electron", tbt.ElectronBeam),
+                ("ion", tbt.IonBeam),
+            )
+        }
+
+    @pytest.mark.simulated
+    def test_simulator_limit_is_one_meter(self, microscope):
+        # The simulator reports +/- 1 m on both axes of both beams (user, 2026-12-03).
+        for name, limit_um in self._limits_um(microscope).items():
+            assert limit_um == pytest.approx(1.0e6, rel=1e-9), name
+
+    @pytest.mark.hardware
+    def test_hardware_limit_is_tens_of_microns(self, microscope):
+        # User-reported values: about +/- 50 um (electron), +/- 25 um (ion).
+        # Paste this line back to record the measured values.
+        limits_um = self._limits_um(microscope)
+        print(f"beam_shift limits: {limits_um} um")
+        for name, limit_um in limits_um.items():
+            assert 1.0 <= limit_um <= 1000.0, name
+
+
+class TestConfigVersion13:
+    @pytest.mark.simulated
+    def test_general_default_mode_is_every_slice(self, config_factory):
+        _, _, gs = _v13_load(config_factory, "general_config.yml", {})
+        assert gs.yml_version == 1.3
+        assert gs.stage_update_mode == tbt.StageUpdateMode.EVERY_SLICE
+        assert gs.stage_update_interval_um is None
+        assert gs.EDAX_settings is None  # omitted block: no EDAX connection
+
+    @pytest.mark.simulated
+    def test_general_never(self, config_factory):
+        _, _, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {"general": {"stage_update_mode": "never"}},
+        )
+        assert gs.stage_update_mode == tbt.StageUpdateMode.NEVER
+
+    @pytest.mark.simulated
+    def test_general_interval(self, config_factory):
+        # slice_thickness_um is 2.0 in the base config; 10 um is 5 slices.
+        _, _, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "general": {
+                    "stage_update_mode": "interval",
+                    "stage_update_interval_um": 10.0,
+                }
+            },
+        )
+        assert gs.stage_update_mode == tbt.StageUpdateMode.INTERVAL
+        assert gs.stage_update_interval_um == pytest.approx(10.0)
+
+    @pytest.mark.simulated
+    def test_general_interval_not_multiple(self, config_factory):
+        with pytest.raises(ValueError, match="whole multiple"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {
+                    "general": {
+                        "stage_update_mode": "interval",
+                        "stage_update_interval_um": 3.0,
+                    }
+                },
+            )
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize("version", [1.0, 1.3])
+    def test_fib_ss_axis_rejected(self, config_factory, version):
+        with pytest.raises(ValueError, match="FIB_SS"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {"general": {"sectioning_axis": "FIB_SS"}},
+                version=version,
+            )
+
+    @pytest.mark.simulated
+    def test_pre_1_3_file_rejects_new_general_keys(self, config_factory):
+        with pytest.raises(ValueError, match="require config_file_version 1.3"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {"general": {"stage_update_mode": "never"}},
+                version=1.2,
+            )
+
+    @pytest.mark.simulated
+    def test_edax_oem_requires_edax_settings(self, config_factory):
+        with pytest.raises(ValueError, match="EDAX_settings is required"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {"general": {"EBSD_OEM": "EDAX"}},
+            )
+
+    @pytest.mark.simulated
+    def test_image_run_autofocus_rejected(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {"steps": {"image_test": {"beam": {"run_autofocus": True}}}},
+        )
+        with pytest.raises(ValueError, match="step_general.autofocus"):
+            _v13_step(microscope, db, fmt, gs)
+
+    @pytest.mark.simulated
+    def test_image_hooks_default_disabled(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(config_factory, "general_config.yml", {})
+        step = _v13_step(microscope, db, fmt, gs)
+        assert step.alignment_settings.enabled is False
+        assert step.autofocus_settings.enabled is False
+
+    @pytest.mark.simulated
+    def test_image_autofocus_computes_wd_change(self, config_factory, microscope):
+        # Base stage: fsl_mill, t_deg 0; base pre-tilt 36 deg. k = |sin(36 deg)|.
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "steps": {
+                    "image_test": {
+                        "step_general": {
+                            "autofocus": {"enabled": True, "method": "sobel_bounded"}
+                        }
+                    }
+                }
+            },
+        )
+        step = _v13_step(microscope, db, fmt, gs)
+        k = step.autofocus_settings.params.wd_change_per_advance
+        assert k == pytest.approx(0.5878, abs=1e-4)
+
+    @pytest.mark.simulated
+    def test_image_alignment_uses_physical_beam_shift_limit(
+        self, config_factory, microscope, tmp_path
+    ):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "steps": {
+                    "image_test": {"step_general": {"alignment": _v13_refs(tmp_path)}}
+                }
+            },
+        )
+        step = _v13_step(microscope, db, fmt, gs)
+        limit_um = step.alignment_settings.max_beam_shift_um
+        # Paste this line back: it reports the simulator's electron beam-shift limit.
+        print(f"electron beam_shift limit: {limit_um:.6g} um")
+        assert limit_um > 0
+        assert step.alignment_settings.use_pattern_shift is False
+
+    @pytest.mark.simulated
+    def test_image_alignment_above_physical_limit(
+        self, config_factory, microscope, tmp_path
+    ):
+        # Read the limit first: the simulator reports 1e6 um, so no fixed
+        # number is safely above it on every machine.
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            {
+                "steps": {
+                    "image_test": {"step_general": {"alignment": _v13_refs(tmp_path)}}
+                }
+            },
+        )
+        limit_um = _v13_step(
+            microscope, db, fmt, gs
+        ).alignment_settings.max_beam_shift_um
+
+        def _with_limit(value_um):
+            refs = dict(_v13_refs(tmp_path), max_beam_shift_um=value_um)
+            return _v13_load(
+                config_factory,
+                "general_config.yml",
+                {"steps": {"image_test": {"step_general": {"alignment": refs}}}},
+            )
+
+        # Equal to the limit is allowed; 1 percent above it is an error.
+        step = _v13_step(microscope, *_with_limit(limit_um))
+        assert step.alignment_settings.max_beam_shift_um == pytest.approx(limit_um)
+        with pytest.raises(ValueError, match="physical beam-shift limit"):
+            _v13_step(microscope, *_with_limit(limit_um * 1.01))
+
+    @pytest.mark.simulated
+    def test_fib_never_requires_advance(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "fib_config.yml",
+            {"general": {"stage_update_mode": "never"}},
+        )
+        with pytest.raises(ValueError, match="advance is required"):
+            _v13_step(microscope, db, fmt, gs)
+
+    @pytest.mark.simulated
+    def test_fib_never_with_advance(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "fib_config.yml",
+            {
+                "general": {"stage_update_mode": "never"},
+                "steps": {
+                    "fib_test": {
+                        "mill": {"pattern": {"advance": {"axis": "y", "sign": -1}}}
+                    }
+                },
+            },
+        )
+        step = _v13_step(microscope, db, fmt, gs)
+        assert step.operation_settings.pattern.advance == tbt.PatternAdvance(
+            axis=tbt.PatternAxis.Y, sign=-1, offset_slices=0
+        )
+
+    @pytest.mark.simulated
+    def test_fib_autofocus_rejected(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "fib_config.yml",
+            {
+                "steps": {
+                    "fib_test": {
+                        "step_general": {
+                            "autofocus": {"enabled": True, "method": "sobel_bounded"}
+                        }
+                    }
+                }
+            },
+        )
+        with pytest.raises(ValueError, match="autofocus is enabled on a fib step"):
+            _v13_step(microscope, db, fmt, gs)
+
+    @pytest.mark.simulated
+    def test_pre_1_3_fib_rejects_advance(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "fib_config.yml",
+            {"steps": {"fib_test": {"mill": {"pattern": {"advance": {"axis": "y"}}}}}},
+            version=1.0,
+        )
+        with pytest.raises(ValueError, match="require config_file_version 1.3"):
+            _v13_step(microscope, db, fmt, gs)

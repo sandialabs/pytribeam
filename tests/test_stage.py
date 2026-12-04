@@ -1,4 +1,5 @@
 ## python standard libraries
+from types import SimpleNamespace
 
 # 3rd party libraries
 import pytest
@@ -234,6 +235,68 @@ class TestTargetPositions:
         assert known_pos.z_mm == pytest.approx(found_pos.z_mm)
         assert known_pos.r_deg == pytest.approx(found_pos.r_deg)
         assert known_pos.t_deg == pytest.approx(found_pos.t_deg)
+
+
+class TestStageSliceNumber:
+    """stage_update_mode routing into the verified +Z target_position math."""
+
+    @staticmethod
+    def _general(mode, interval_um=None):
+        # Only the three fields stage_slice_number reads.
+        return SimpleNamespace(
+            slice_thickness_um=2.0,
+            stage_update_mode=mode,
+            stage_update_interval_um=interval_um,
+        )
+
+    @staticmethod
+    def _stage_settings(microscope):
+        return tbt.StageSettings(
+            microscope=microscope,
+            initial_position=tbt.StagePositionUser(
+                x_mm=5.0,
+                y_mm=2.0,
+                z_mm=3.0,
+                r_deg=90.0,
+                t_deg=30.0,
+                coordinate_system=tbt.StageCoordinateSystem.RAW,
+            ),
+            pretilt_angle_deg=30.0,
+            sectioning_axis=tbt.SectioningAxis.Z,
+            rotation_side=tbt.RotationSide.FSL_MILL,
+        )
+
+    def _target(self, microscope, slice_number, general):
+        return stage.target_position(
+            stage=self._stage_settings(microscope),
+            slice_number=stage.stage_slice_number(
+                slice_number=slice_number, general_settings=general
+            ),
+            slice_thickness_um=general.slice_thickness_um,
+        )
+
+    @pytest.mark.simulated
+    def test_every_slice_keeps_z_numbers(self, microscope) -> None:
+        # Same numbers as TestTargetPositions.test_pretilt (slice 11, 2 um, 30 deg).
+        found = self._target(
+            microscope, 11, self._general(tbt.StageUpdateMode.EVERY_SLICE)
+        )
+        assert found.y_mm == pytest.approx(1.99)
+        assert found.z_mm == pytest.approx(3.01732)
+
+    @pytest.mark.simulated
+    def test_never_stays_at_initial_position(self, microscope) -> None:
+        found = self._target(microscope, 11, self._general(tbt.StageUpdateMode.NEVER))
+        assert found.y_mm == pytest.approx(2.0)
+        assert found.z_mm == pytest.approx(3.0)
+
+    @pytest.mark.simulated
+    def test_interval_not_yet_supported(self, microscope) -> None:
+        with pytest.raises(NotImplementedError, match="interval"):
+            stage.stage_slice_number(
+                slice_number=11,
+                general_settings=self._general(tbt.StageUpdateMode.INTERVAL, 10.0),
+            )
 
 
 class TestStageLimits:

@@ -1999,12 +1999,10 @@ def image_operation(
     else:
         save_path = image_directory.joinpath(f"{slice_number:04}_{suffix:02}.tif")
 
-    # autofocus for FIBSS only #TODO fix this
-    if (
-        image_settings.beam.settings.run_autofocus
-        and general_settings.sectioning_axis == tbt.SectioningAxis.FIB_SS
-        and perform_autofocus
-    ):
+    # Bridge until Block 4 replaces this block with autofocus.run: config 1.3
+    # enables autofocus per step (step_general.autofocus). The routine settings
+    # below are still the hard-coded minimum-working-example values.
+    if step.autofocus_settings.enabled and perform_autofocus:
         beam = image_settings.beam
         microscope = image_settings.microscope
         set_view(microscope=microscope, quad=beam.default_view)

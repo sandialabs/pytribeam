@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from enum import Enum
-from typing import NamedTuple, Optional
+from typing import Any, Dict, NamedTuple, Optional, Tuple
 
 __all__ = [
     "StageUpdateMode",
@@ -33,8 +33,11 @@ __all__ = [
     "PatternOffset",
     "interval_slices",
     "split",
+    "stage_slice_number",
     "pattern_offset_um",
     "wd_change_per_advance",
+    "stage_update_parse",
+    "pattern_advance_parse",
 ]
 
 # Relative tolerance for "interval is a whole multiple of the slice thickness".
@@ -180,6 +183,31 @@ def split(
     )
 
 
+def stage_slice_number(
+    *,
+    slice_number: int,
+    slice_thickness_um: float,
+    mode: StageUpdateMode,
+    interval_um: Optional[float] = None,
+) -> int:
+    """Return the slice number whose stage position slice ``slice_number`` uses.
+
+    ``stage.target_position`` moves the stage by ``(m - 1) * t`` for slice
+    ``m``. Passing ``m = stage_slices + 1`` makes that move equal the stage
+    part ``S_n``, without touching the verified +Z math:
+    ``every_slice`` returns ``slice_number`` itself, ``never`` returns 1 (the
+    initial position), and ``interval`` returns the last stage-update slice.
+    """
+
+    advance_split = split(
+        slice_number=slice_number,
+        slice_thickness_um=slice_thickness_um,
+        mode=mode,
+        interval_um=interval_um,
+    )
+    return advance_split.stage_slices + 1
+
+
 def pattern_offset_um(
     *,
     advance_split: AdvanceSplit,
@@ -276,3 +304,140 @@ def wd_change_per_advance(
         )
     alpha_rad = math.radians(s * pre_tilt_deg + stage_tilt_deg)
     return abs(math.sin(alpha_rad))
+
+
+# --- YAML configuration (config_file_version 1.3) ---------------------------
+
+_PATTERN_ADVANCE_KEYS = ("axis", "sign", "offset_slices")
+
+
+def stage_update_parse(
+    *,
+    mode_value: Any,
+    interval_um: Any,
+    slice_thickness_um: float,
+) -> Tuple[StageUpdateMode, Optional[float]]:
+    """Validate ``general.stage_update_mode`` and ``stage_update_interval_um``.
+
+    ``mode_value`` ``None`` means ``every_slice``, the behavior of files at
+    versions 1.0 to 1.2. ``interval_um`` is required for ``interval``, must be
+    a whole multiple of ``slice_thickness_um``, and must be ``None`` otherwise.
+    """
+
+    if mode_value is None:
+        mode = StageUpdateMode.EVERY_SLICE
+    else:
+        valid = [m.value for m in StageUpdateMode]
+        if mode_value not in valid:
+            raise ValueError(
+                f"Unsupported stage_update_mode of {mode_value!r}. "
+                f"Supported values: {valid}."
+            )
+        mode = StageUpdateMode(mode_value)
+
+    if mode is StageUpdateMode.INTERVAL:
+        if interval_um is None:
+            raise ValueError(
+                "stage_update_interval_um is required when stage_update_mode is "
+                "'interval'."
+            )
+        interval_slices(slice_thickness_um=slice_thickness_um, interval_um=interval_um)
+        return mode, float(interval_um)
+
+    if interval_um is not None:
+        raise ValueError(
+            f"stage_update_interval_um must be null when stage_update_mode is "
+            f"'{mode.value}', but {interval_um!r} was provided."
+        )
+    return mode, None
+
+
+def pattern_advance_parse(
+    *,
+    settings: Optional[Dict[str, Any]],
+    mode: StageUpdateMode,
+    pattern_is_box: bool,
+    step_name: str,
+) -> Optional[PatternAdvance]:
+    """Validate a FIB step's ``mill.pattern.advance`` dictionary.
+
+    Required for ``never`` and ``interval``, where ``axis`` and ``sign`` must be
+    given explicitly; ``offset_slices`` defaults to 0. Optional for
+    ``every_slice``, where a missing block means ``PatternAdvance()`` (``y``,
+    ``+1``, ``0``). A ``selected_area`` pattern (``pattern_is_box`` false)
+    cannot advance: the block must be absent, and ``never`` or ``interval``
+    raises ``ValueError``. Returns ``None`` for a ``selected_area`` pattern.
+    """
+
+    where = f"In step '{step_name}', mill.pattern.advance"
+    moving = mode is not StageUpdateMode.EVERY_SLICE
+    given = settings is not None and not (
+        isinstance(settings, dict) and all(v is None for v in settings.values())
+    )
+
+    if not pattern_is_box:
+        if moving:
+            raise ValueError(
+                f"In step '{step_name}', a selected_area pattern cannot advance, so "
+                f"stage_update_mode '{mode.value}' is not supported for this step. "
+                "Use a rectangle, regular_cross_section, or cleaning_cross_section "
+                "pattern, or stage_update_mode 'every_slice'."
+            )
+        if given:
+            raise ValueError(
+                f"{where} is not allowed for a selected_area pattern. Remove it."
+            )
+        return None
+
+    if not given:
+        if moving:
+            raise ValueError(
+                f"{where} is required when stage_update_mode is '{mode.value}'. "
+                "Give at least axis and sign."
+            )
+        return PatternAdvance()
+
+    if not isinstance(settings, dict):
+        raise ValueError(f"{where} must be a mapping, not {type(settings).__name__}.")
+    unknown = sorted(set(settings) - set(_PATTERN_ADVANCE_KEYS))
+    if unknown:
+        raise ValueError(
+            f"{where} has unknown keys {unknown}. Allowed keys: "
+            f"{list(_PATTERN_ADVANCE_KEYS)}."
+        )
+
+    axis_value = settings.get("axis")
+    sign = settings.get("sign")
+    if moving and (axis_value is None or sign is None):
+        raise ValueError(
+            f"{where} needs explicit axis and sign when stage_update_mode is "
+            f"'{mode.value}'."
+        )
+    defaults = PatternAdvance()
+    if axis_value is None:
+        axis = defaults.axis
+    else:
+        valid_axes = [a.value for a in PatternAxis]
+        if axis_value not in valid_axes:
+            raise ValueError(
+                f"{where}.axis must be one of {valid_axes}, but {axis_value!r} "
+                "was provided."
+            )
+        axis = PatternAxis(axis_value)
+    if sign is None:
+        sign = defaults.sign
+    if not isinstance(sign, int) or isinstance(sign, bool) or sign not in (1, -1):
+        raise ValueError(f"{where}.sign must be 1 or -1, but {sign!r} was provided.")
+    offset_slices = settings.get("offset_slices")
+    if offset_slices is None:
+        offset_slices = defaults.offset_slices
+    if (
+        not isinstance(offset_slices, int)
+        or isinstance(offset_slices, bool)
+        or offset_slices < 0
+    ):
+        raise ValueError(
+            f"{where}.offset_slices must be an integer of 0 or greater, but "
+            f"{offset_slices!r} was provided."
+        )
+    return PatternAdvance(axis=axis, sign=sign, offset_slices=offset_slices)

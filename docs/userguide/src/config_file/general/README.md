@@ -16,11 +16,11 @@
 
   **NOTE**: Only a **sectioning_axis** of **Z** is currently supported for stage moves. Future updates will target this additional functionality. With a **stage_update_mode** of **never**, the stage does not move, so **sectioning_axis** does not enter any stage calculation.
 
-  Version `1.3` rejects the value **FIB_SS**. Use **stage_update_mode: never** instead.
+  Every version rejects the value **FIB_SS**. The error names the replacement: set **config_file_version: 1.3** and **stage_update_mode: never**.
 
-- **stage_update_mode** (*str*, version `1.3`): How often the stage position updates as material is removed, a string. Every slice removes **slice_thickness_um** of material. Before slice $n$ (counting from 1), the total advance is $A_n = (n-1)\,t$, where $t$ is **slice_thickness_um**. This setting splits that advance between a stage move and a beam-side correction. See the [stage-update design page](../../dev/stage_update_design.md) for the math. The available values are:
+- **stage_update_mode** (*str*, version `1.3`, optional): How often the stage position updates as material is removed, a string. Every slice removes **slice_thickness_um** of material. Before slice $n$ (counting from 1), the total advance is $A_n = (n-1)\,t$, where $t$ is **slice_thickness_um**. This setting splits that advance between a stage move and a beam-side correction. See the [stage-update design page](../../dev/stage_update_design.md) for the math. The available values are:
 
-  - **every_slice**: The stage moves by the full advance before every slice. The cut face returns to the same place under every beam. This is the +Z laser sectioning workflow, and the default for files at versions `1.0` to `1.2`.
+  - **every_slice**: The stage moves by the full advance before every slice. The cut face returns to the same place under every beam. This is the +Z laser sectioning workflow. It is the default when the key is missing or `null`, and the only mode for files at versions `1.0` to `1.2`. Files at versions `1.0` to `1.2` that set **stage_update_mode** or **stage_update_interval_um** fail validation.
   - **never**: The stage stays at each step's **initial_position** for the whole experiment. The full advance goes to the beam side: FIB steps advance their pattern (see [pattern advance](../steps/fib/index.html#advance)), and steps with [alignment](../steps/general/index.html#alignment) re-center the field of view with beam shift. Use this for thin FIB slicing.
   - **interval**: The stage moves every **stage_update_interval_um** of advance, and the beam side absorbs the remainder. **Not yet supported:** the configuration validates, but the experiment stops with an error before the first stage move.
 
@@ -48,6 +48,8 @@
   - **Oxford**: Oxford Instruments detector
   - **EDAX**: EDAX detector
   - `None`: Enter the keyword `null` or leave the entry blank in the .yml file. This will disable EDS detector control for the experiment.
+
+- **EDAX_settings** (*dict*, version `1.1`): The EDAX project folder, project name, and connection (`save_directory`, `project_name`, `connection.host`, `connection.port`). Required when **EBSD_OEM** or **EDS_OEM** is **EDAX**. Otherwise omit the block or leave every value `null`; validation then skips the EDAX connection check.
 
 - **exp_dir** (*str*): Experimental directory to store the log file and any images captured by the microscope, a string. The specific directory does not need to exist and will be automatically generated at the start of the experiment, but a valid creatable path must be provided (e.g. `exp_dir = "C:/path/to/experimental/directory"`). As EBSD and EDS data is generally collected on a separate machine and specific map settings must be preset by the user (see **[EBSD and EDS Settings](../steps/ebsd_eds/index.html)** for details on external device integration), these data will not be automatically included in the experimental directory, are likely to not be stored on the same machine, and may have unqiue file naming conventions that do not correspond with those handled directly by the `pytribeam` package.
 

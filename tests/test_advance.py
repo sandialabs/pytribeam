@@ -169,6 +169,43 @@ def test_split_is_keyword_only():
         adv.split(2, 2.0, StageUpdateMode.NEVER)
 
 
+# --- stage_slice_number -------------------------------------------------------
+
+
+def _ssn(n, t, mode, interval_um=None):
+    return adv.stage_slice_number(
+        slice_number=n, slice_thickness_um=t, mode=mode, interval_um=interval_um
+    )
+
+
+def test_stage_slice_number_every_slice_is_identity():
+    # stage.target_position(slice m) moves (m - 1) * t, so every_slice must pass
+    # the slice number through unchanged to keep the verified +Z math.
+    for n in range(1, 401):
+        assert _ssn(n, 2.0, StageUpdateMode.EVERY_SLICE) == n
+
+
+def test_stage_slice_number_never_is_one():
+    for n in range(1, 401):
+        assert _ssn(n, 0.05, StageUpdateMode.NEVER) == 1
+
+
+@pytest.mark.parametrize(
+    "n, m", [(1, 1), (2, 1), (5, 1), (6, 6), (7, 6), (10, 6), (11, 11), (12, 11)]
+)
+def test_stage_slice_number_interval(n, m):
+    # t = 2 um, interval = 10 um (k = 5); matches INTERVAL_TABLE stage column.
+    assert _ssn(n, 2.0, StageUpdateMode.INTERVAL, 10.0) == m
+    assert (m - 1) * 2.0 == pytest.approx(
+        _split(n, 2.0, StageUpdateMode.INTERVAL, 10.0).stage_um, abs=TOL_UM
+    )
+
+
+def test_stage_slice_number_is_keyword_only():
+    with pytest.raises(TypeError):
+        adv.stage_slice_number(2, 2.0, StageUpdateMode.NEVER)
+
+
 # --- pattern_offset_um ------------------------------------------------------
 
 
@@ -343,3 +380,110 @@ def test_wd_change_per_advance_rejects_bad_angle(value):
         adv.wd_change_per_advance(
             pre_tilt_deg=value, stage_tilt_deg=16.0, rotation_side_sign=1
         )
+
+
+# --- stage_update_parse (general section, config 1.3) -----------------------
+
+
+def _stage(mode_value, interval_um=None, t=2.0):
+    return adv.stage_update_parse(
+        mode_value=mode_value, interval_um=interval_um, slice_thickness_um=t
+    )
+
+
+def test_stage_update_missing_mode_is_every_slice():
+    assert _stage(None) == (StageUpdateMode.EVERY_SLICE, None)
+
+
+@pytest.mark.parametrize("value", ["every_slice", "never"])
+def test_stage_update_modes_without_interval(value):
+    assert _stage(value) == (StageUpdateMode(value), None)
+
+
+def test_stage_update_interval():
+    assert _stage("interval", 10) == (StageUpdateMode.INTERVAL, 10.0)
+
+
+@pytest.mark.parametrize(
+    "mode_value, interval, match",
+    [
+        ("FIB_SS", None, "Unsupported stage_update_mode"),
+        ("Never", None, "Unsupported stage_update_mode"),
+        ("interval", None, "required"),
+        ("interval", 3.0, "whole multiple"),
+        ("never", 10.0, "must be null"),
+        ("every_slice", 2.0, "must be null"),
+    ],
+)
+def test_stage_update_errors(mode_value, interval, match):
+    with pytest.raises(ValueError, match=match):
+        _stage(mode_value, interval)
+
+
+# --- pattern_advance_parse (FIB mill.pattern.advance, config 1.3) ------------
+
+
+def _pa(settings, mode, box=True):
+    return adv.pattern_advance_parse(
+        settings=settings, mode=mode, pattern_is_box=box, step_name="fib_slice"
+    )
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"axis": None, "sign": None}])
+def test_pattern_advance_missing_every_slice_defaults(settings):
+    assert _pa(settings, StageUpdateMode.EVERY_SLICE) == PatternAdvance(
+        PatternAxis.Y, 1, 0
+    )
+
+
+@pytest.mark.parametrize("mode", [StageUpdateMode.NEVER, StageUpdateMode.INTERVAL])
+def test_pattern_advance_required_when_stage_does_not_follow(mode):
+    with pytest.raises(ValueError, match="is required"):
+        _pa(None, mode)
+
+
+def test_pattern_advance_never_needs_explicit_axis_and_sign():
+    with pytest.raises(ValueError, match="explicit axis and sign"):
+        _pa({"axis": "y"}, StageUpdateMode.NEVER)
+
+
+def test_pattern_advance_full_block():
+    got = _pa({"axis": "x", "sign": -1, "offset_slices": 2}, StageUpdateMode.NEVER)
+    assert got == PatternAdvance(PatternAxis.X, -1, 2)
+
+
+def test_pattern_advance_offset_slices_defaults_to_zero():
+    got = _pa({"axis": "y", "sign": 1}, StageUpdateMode.NEVER)
+    assert got.offset_slices == 0
+
+
+@pytest.mark.parametrize(
+    "settings, match",
+    [
+        ({"axis": "z", "sign": 1}, "axis must be one of"),
+        ({"axis": "Y", "sign": 1}, "axis must be one of"),
+        ({"axis": "y", "sign": 0}, "sign must be 1 or -1"),
+        ({"axis": "y", "sign": 1.0}, "sign must be 1 or -1"),
+        ({"axis": "y", "sign": True}, "sign must be 1 or -1"),
+        ({"axis": "y", "sign": 1, "offset_slices": -1}, "offset_slices"),
+        ({"axis": "y", "sign": 1, "offset": 1}, "unknown keys"),
+    ],
+)
+def test_pattern_advance_bad_values(settings, match):
+    with pytest.raises(ValueError, match=match):
+        _pa(settings, StageUpdateMode.NEVER)
+
+
+@pytest.mark.parametrize("mode", [StageUpdateMode.NEVER, StageUpdateMode.INTERVAL])
+def test_selected_area_cannot_advance(mode):
+    with pytest.raises(ValueError, match="selected_area pattern cannot advance"):
+        _pa(None, mode, box=False)
+
+
+def test_selected_area_every_slice_without_block_is_none():
+    assert _pa(None, StageUpdateMode.EVERY_SLICE, box=False) is None
+
+
+def test_selected_area_rejects_advance_block():
+    with pytest.raises(ValueError, match="not allowed for a selected_area"):
+        _pa({"axis": "y", "sign": 1}, StageUpdateMode.EVERY_SLICE, box=False)

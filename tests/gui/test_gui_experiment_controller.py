@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch, call
 import pytest
 
+from pytribeam.advance import StageUpdateMode
 from pytribeam.GUI.runner_util.experiment_controller import (
     ExperimentController,
     ExperimentState,
@@ -555,6 +556,8 @@ class TestStageMove:
         settings.general_settings.max_slice_number = 200
         settings.general_settings.slice_thickness_um = 1.5
         settings.general_settings.exp_dir = tmp_path / "experiment"
+        settings.general_settings.stage_update_mode = StageUpdateMode.EVERY_SLICE
+        settings.general_settings.stage_update_interval_um = None
         return settings
 
     @pytest.fixture
@@ -612,6 +615,15 @@ class TestStageMove:
         assert plan.experiment_settings is settings
         assert scope == [("target", settings.step_sequence[1].stage, 100, 1.5)]
         assert ctrl.is_moving is True
+
+    def test_plan_never_mode_targets_initial_position(self, ctrl, scope, settings):
+        # stage_update_mode: never keeps every step at its initial position, so
+        # the target is computed for slice 1 (zero stage advance).
+        settings.general_settings.stage_update_mode = StageUpdateMode.NEVER
+        result = self._plan(ctrl, 100, "image_bse")
+        assert result["error"] is None
+        assert result["value"].slice_number == 100
+        assert scope == [("target", settings.step_sequence[1].stage, 1, 1.5)]
 
     @pytest.mark.parametrize(
         "slice_number, runs", [(1, True), (100, False), (101, True)]
