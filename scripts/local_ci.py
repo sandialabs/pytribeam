@@ -12,6 +12,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 import anybadge
+from colorama import Fore, init
 
 import itertools
 import sys
@@ -20,12 +21,34 @@ import time
 import tomli
 
 
+init()
+
+_COLORS = {
+    "green": Fore.GREEN,
+    "red": Fore.RED,
+    "blue": Fore.BLUE,
+    "cyan": Fore.CYAN,
+    "black": Fore.BLACK,
+    "yellow": Fore.YELLOW,
+    "magenta": Fore.MAGENTA,
+    "white": Fore.WHITE,
+}
+
+
+def _color_text(text: str, color: str) -> str:
+    """Color the text given using colorama for printing."""
+    ansi_color = _COLORS.get(color.lower())
+    if ansi_color is None:
+        raise ValueError(f"Invalid color: '{color}'. Expected one of {list(_COLORS)}")
+    return f"{ansi_color}{text}{Fore.RESET}"
+
+
 class Spinner:
     def __init__(self, message: str):
         self.message = message
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._spin, daemon=True)
-        self._final_status = "complete"
+        self._final_status = _color_text("complete", "green")
         self.delay = 2.0
         self.type_delay = 0.13
         self.backspace_delay = 0.04
@@ -150,15 +173,14 @@ class Spinner:
         for i in range(len(new_status)):
             if self._stop_event.is_set():
                 return
-            if i < len(new_status) and i < len(self._current_status):
-                s = new_status[: i + 1] + self._current_status[i + 1 :]
-            elif i < len(new_status):
-                s = new_status[: i + 1]
-            else:
-                s = new_status
+            s = new_status[: i + 1] + self._current_status[i + 1 :]
 
             # capitalize the current character to make it more visually interesting
-            s = s[:i] + s[i].upper() + s[i + 1 :]
+            s = (
+                _color_text(s[:i], "yellow")
+                + _color_text(s[i].upper(), "green")
+                + _color_text(s[i + 1 :], "blue")
+            )
 
             sys.stdout.write(f"\r{self.message}... {s}")
             sys.stdout.flush()
@@ -166,14 +188,23 @@ class Spinner:
                 return
 
         extra_chars = len(self._current_status) - len(new_status)
-        for i in range(extra_chars):
-            sys.stdout.write("\b \b")
-            sys.stdout.flush()
-            if self._stop_event.wait(delay):
-                return
+        if extra_chars > 0:
+            if not new_status:
+                sys.stdout.write(
+                    f"\r{self.message}... {_color_text(self._current_status, 'yellow')}"
+                )
+                sys.stdout.flush()
+
+            for _ in range(extra_chars):
+                sys.stdout.write("\b \b")
+                sys.stdout.flush()
+                if self._stop_event.wait(delay):
+                    return
 
         self._current_status = new_status
-        sys.stdout.write(f"\r{self.message}... {self._current_status}")
+        sys.stdout.write(
+            f"\r{self.message}... {_color_text(self._current_status, 'yellow')}"
+        )
         sys.stdout.flush()
 
     def _spin(self) -> None:
