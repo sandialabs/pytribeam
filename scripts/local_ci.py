@@ -262,12 +262,26 @@ def _format_duration(seconds: float) -> str:
 
 def _pick_glyphs() -> dict:
     """Use unicode glyphs when the console can encode them (old Windows consoles may not)."""
-    fancy = {"pass": "✓", "fail": "✗", "skip": "⊘", "full": "█", "empty": "░", "edge": "▕▏"}
+    fancy = {
+        "pass": "✓",
+        "fail": "✗",
+        "skip": "⊘",
+        "full": "█",
+        "empty": "░",
+        "edge": "▕▏",
+    }
     try:
         "".join(fancy.values()).encode(sys.stdout.encoding or "ascii")
         return fancy
     except (UnicodeEncodeError, LookupError):
-        return {"pass": "+", "fail": "x", "skip": "s", "full": "#", "empty": "-", "edge": "[]"}
+        return {
+            "pass": "+",
+            "fail": "x",
+            "skip": "s",
+            "full": "#",
+            "empty": "-",
+            "edge": "[]",
+        }
 
 
 class TestProgress:
@@ -519,7 +533,9 @@ class TestProgressSpinner(Spinner):
             (p.count("XFAIL"), "xfailed", "yellow"),
             (p.count("XPASS"), "xpassed", "yellow"),
         ]
-        text = ", ".join(_color_text(f"{n} {label}", c) for n, label, c in breakdown if n)
+        text = ", ".join(
+            _color_text(f"{n} {label}", c) for n, label, c in breakdown if n
+        )
         print(f"{p.done} tests in {_format_duration(p.elapsed)}: {text or 'none ran'}")
         for nodeid in p.failures():
             print(_color_text(f"  {g['fail']} {nodeid} ({p.results[nodeid]})", "red"))
