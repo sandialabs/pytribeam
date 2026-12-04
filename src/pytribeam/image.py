@@ -1691,10 +1691,29 @@ def set_detector(
     return True
 
 
+def read_view(
+    microscope: tbt.Microscope,
+) -> tbt.ViewQuad:
+    """
+    Reads the active quad.
+
+    This function reads the active imaging quad on the microscope.
+
+    ## Parameters
+
+    - `microscope` (`tbt.Microscope`): The microscope object to configure.
+
+    ## Returns
+
+    - `quad` (`tbt.ViewQuad`): The active quad: - 1 is upper left - 2 is upper right - 3 is lower left - 4 is lower right
+    """
+    return tbt.ViewQuad(microscope.imaging.get_active_view())
+
+
 def set_view(
     microscope: tbt.Microscope,
     quad: tbt.ViewQuad,
-) -> bool:
+) -> None:
     """
     Sets the active view to the specified quad.
 
