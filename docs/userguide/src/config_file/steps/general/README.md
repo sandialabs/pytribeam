@@ -125,9 +125,14 @@ The **method** key selects a routine by name. Every other key belongs to that me
 ### method: sobel_bounded
 
 This routine scores sharpness as the variance of the Sobel gradient magnitude.
-It takes one image per working distance and runs a bounded scalar search for the highest score.
-If the best working distance lands on a search bound, it shifts the window by 75% of its width toward that bound once and searches again.
-At the end, it compares the best working distance with the guess and keeps whichever scores higher.
+It takes one image per working distance and runs a bounded scalar search for the highest score (`scipy.optimize.minimize_scalar`, method `bounded`).
+If the best working distance lies within 5% of the window width from a search bound, the window shifts by 75% of its width toward that bound, once, and the search repeats.
+If the second result is still on a bound, the routine prints a warning and does not shift again. A larger **search_range_mm** helps in that case.
+At the end, it takes one more image at the guess and one at the search result. It keeps the search result only if it scores strictly higher; a tie keeps the guess.
+
+The beam scans live during the search. For each working distance, the routine sets the WD, dwell, field width, and resolution, then waits 1.1 frame times and reads the current image.
+A frame can therefore mix lines scanned before and after the WD change. This is a known trade-off: a separate full frame per working distance was too slow.
+At the defaults (768 × 512 px, 3 µs), one frame takes 1.18 s, so one evaluation takes about 2.5 s including the 1.2 s of fixed delays. A run with 15 evaluations plus the two comparison frames takes about 42 s. These are computed from the delays in the code, not measured.
 
 The search window centers on a guess that follows the expected cut-face position.
 Let $B_n$ be the beam-side advance before slice $n$ (see **stage_update_mode** in [General Settings](../../general/index.html)), and let $k$ be **wd_change_per_advance**.
@@ -162,3 +167,6 @@ Let $B_n$ be the beam-side advance before slice $n$ (see **stage_update_mode** i
 - **max_iterations** (*int*): The maximum number of search evaluations per window. Default `15`.
 
 The defaults are the values the first FIB-only experiments used. They are a starting point, not a tuned optimum.
+
+Every run appends one row to the step's `Autofocus` dataset in the h5 log: the slice, the guess, the search result, the WD used, the beam-side advance $B_n$, both sharpness scores, the evaluation count, the window-shift count, and whether the result stayed on a bound.
+**previous_plus_advance** reads $\text{WD}_\text{prev}$ and $B_\text{prev}$ from the last row of an earlier slice. Re-running a slice after a restart therefore uses the same previous run.

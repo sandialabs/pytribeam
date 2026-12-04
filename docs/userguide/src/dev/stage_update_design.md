@@ -169,6 +169,19 @@ The residual pattern-shift sign is marked "TODO validate" in the code. Hardware 
   A boundary hit therefore shifts the window twice in the same direction, whatever the second search finds. The comment says "Only expand the bounds once".
   The guide specifies the intended behavior: shift once, then re-check.
 
+**Block 4 status of each item above** (`auto_functions.py` is deleted; `autofocus.py` replaces it):
+
+| Item | Block 4 |
+|---|---|
+| `simulating=True` | Gone. The routine sets the WD on every evaluation, and the caller applies the result to its own image settings. |
+| WD guess off-by-one ($n\,t$) | Fixed. The guess uses $B_n$ from `advance.split`, so slice 1 centers on the configured WD. |
+| Hard-coded routine values | Gone. `image.autofocus_apply` passes the parsed `SobelBoundedSettings`. |
+| Boundary check `rel_tol=0.05 * lower_bound` | Fixed. `BOUNDARY_FRACTION = 0.05` of the window width. |
+| Double shift | Fixed. One shift, then a warning if the result is still on a bound. |
+| Guess-versus-result comparison | Kept. Strict `<`, so a tie keeps the guess. |
+| Live-scan frame (WD changes during scanning) | Kept by user decision: `grab_frame` per evaluation was too slow (2026-12-03). |
+| Unused code (`get_background`, `prominence_metric`, `FFT_power_above_thresh`, `std`, the testing plot, `n_points_*`, `do_gaussian_fit`, `hfw_small`) | Not ported. Git history keeps it. |
+
 ### `workflow_fib_ss.py`
 
 - `FIBSSControlSettings` (line 87) duplicates `tbt.StepAlignmentSettings` (types.py:1168).
@@ -259,7 +272,13 @@ The guide pages are now the specification for every key, default, and error:
   - **Block 3:** `advance.stage_slice_number(*, slice_number, slice_thickness_um, mode, interval_um=None) -> int` returns $m = S_n/t + 1$. `stage.stage_slice_number(*, slice_number, general_settings)` passes $m$ to the unchanged `stage.target_position`, so `every_slice` keeps $m = n$ and `never` uses $m = 1$. It raises `NotImplementedError` for `interval`. `stage.step_start_position` and the GUI stage-move planner call it.
   - Not yet wired in: the FIB operation calls `pattern_offset_um` in Block 6. Until then `workflow_fib_ss` computes the same offset (tested against it for slices 1 to 50).
 - `autofocus.py` (new; **parser built in Block 3**): `AutofocusMethod`, `WDGuess`, `SobelBoundedSettings`, `AutofocusSettings`, the `METHODS` registry (method → settings record and parser), and `autofocus.settings_parse(*, settings, step_name)`.
-  A new routine registers by name and declares its own parameter parser. Block 4 adds `autofocus.run` and the `sobel_bounded` routine ported from `auto_functions.py`.
+  A new routine registers by name and declares its own parameter parser. **Block 4** added the routine:
+  - `MethodEntry` gained `run`. `autofocus.run(*, settings, microscope, beam_name, guess_wd_mm, sleep)` dispatches to it and returns `AutofocusResult` (guess, search result, WD used, both scores, evaluations, window shifts, on-boundary flag; WDs in mm).
+  - `autofocus.wd_guess_mm(*, wd_guess, nominal_wd_mm, wd_change_per_advance, beam_advance_um, previous)` and `autofocus.previous_select(*, rows, slice_number)`.
+  - `autofocus.search_bounded(*, score, bounds_m, tolerance_m, max_iterations) -> SearchResult`, the window-shift logic with a score callable, so detached tests drive it with an analytic peak.
+  - `autofocus.sobel_variance(*, image)` and `autofocus.frame_at_wd(*, scan, wd_m)`. The routine reaches the microscope only by attribute, so the module still does not import AutoScript.
+  - `image.autofocus_apply(*, step, image_settings, general_settings, slice_number)` computes the guess, runs the method, logs the row with `log.autofocus`, and returns image settings with the new WD.
+  - A second method, for example the built-in `microscope.auto_functions.run_auto_focus(RunAutoFocusSettings(...))`, adds one enum value, one settings record, one parser, and one `run`. The user named it as a candidate (2026-12-03). It is not built.
 - `alignment.py`: **Block 3** dropped its `constants` import, so it no longer pulls in AutoScript through `types`. Before Block 3, `AGENTS.md` called it AutoScript-free, and that was wrong.
   It gained `AlignmentSettings` and `alignment.settings_parse(*, settings, exp_dir, step_name, step_is_fib)`. Block 5 adds the beam-shift control loop. Image acquisition and beam-shift I/O are passed in as callables, so detached tests can fake them.
 - `workflow.py`: one `perform_step` with optional hooks in a fixed order:

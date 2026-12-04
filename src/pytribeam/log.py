@@ -50,6 +50,8 @@ log.position(
 - `laser_power`: append a laser-power measurement to a step-specific dataset.
 - `specimen_current`: append a specimen-current measurement to a step-specific
   dataset.
+- `autofocus`: append an autofocus result to a step-specific dataset.
+- `autofocus_rows`: read back a step's autofocus results.
 - `yml_from_log`: extract a saved YAML configuration from an existing log file.
 
 ## Log-file layout
@@ -104,6 +106,8 @@ __all__ = [
     "position",
     "laser_power",
     "specimen_current",
+    "autofocus",
+    "autofocus_rows",
 ]
 
 # Default python modules
@@ -524,5 +528,81 @@ def ebsd_camera_saturation(
         dataset[-1:] = cam_sat_data
 
 
-if __name__ == "__main__":
-    pass
+def autofocus(
+    *,
+    step_number: int,
+    step_name: str,
+    slice_number: int,
+    log_filepath: Path,
+    result,
+    beam_advance_um: float,
+) -> bool:
+    """Append one autofocus result to the step's "Autofocus" dataset.
+
+    `result` is an `autofocus.AutofocusResult`. Working distances are stored
+    in millimeters and the beam-side advance in microns (dataset attribute
+    "Units"). `autofocus_rows` reads the rows back for `previous_plus_advance`.
+    """
+
+    dataset_location = (
+        f"{step_number:02d}_{step_name}/{Constants.autofocus_dataset_name}"
+    )
+    time = current_time()
+    row = np.array(
+        [
+            (
+                slice_number,
+                result.guess_wd_mm,
+                result.search_wd_mm,
+                result.wd_mm,
+                beam_advance_um,
+                result.guess_score,
+                result.search_score,
+                result.evaluations,
+                result.window_shifts,
+                int(result.on_boundary),
+                time.human_readable,
+                time.unix,
+            )
+        ],
+        Constants.autofocus_dtype,
+    )
+    with h5py.File(log_filepath, "r+") as file:
+        if dataset_location not in file:
+            dataset = file.create_dataset(
+                dataset_location,
+                (0,),
+                Constants.autofocus_dtype,
+                maxshape=(None,),
+            )
+            dataset.attrs["Units"] = np.bytes_(
+                "WD [mm], Beam Advance [um], Sharpness [Sobel variance]"
+            )
+        dataset = file[dataset_location]
+        dataset.resize(dataset.shape[0] + 1, axis=0)
+        dataset[-1:] = row
+    return True
+
+
+def autofocus_rows(
+    *,
+    step_number: int,
+    step_name: str,
+    log_filepath: Path,
+):
+    """Return the step's autofocus rows as `(slice, wd_mm, beam_advance_um)`.
+
+    Rows come in the order written. Returns an empty list when the log file or
+    the dataset does not exist yet.
+    """
+
+    dataset_location = (
+        f"{step_number:02d}_{step_name}/{Constants.autofocus_dataset_name}"
+    )
+    if not Path(log_filepath).is_file():
+        return []
+    with h5py.File(log_filepath, "r") as file:
+        if dataset_location not in file:
+            return []
+        data = file[dataset_location][()]
+    return [(int(r["Slice"]), float(r["WD"]), float(r["Beam Advance"])) for r in data]

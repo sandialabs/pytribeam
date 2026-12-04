@@ -1,4 +1,5 @@
 # python standard libraries
+from types import SimpleNamespace
 
 # 3rd party libraries
 import pytest
@@ -8,7 +9,9 @@ from PIL import Image as pil_img
 from pytribeam.constants import Conversions
 import pytribeam.insertable_devices as devices
 import pytribeam.factory as factory
+import pytribeam.autofocus as af
 import pytribeam.image as img
+import pytribeam.log as log
 import pytribeam.types as tbt
 import pytribeam.utilities as ut
 
@@ -783,3 +786,83 @@ class TestCollectImage:
     # TODO this test
     def test_collect_multiple_images(self):
         pass
+
+
+class TestAutofocusApply:
+    """image.autofocus_apply: guess, log, and WD hand-off (autofocus.run faked).
+
+    t = 0.05 um, stage_update_mode never, k = 0.5, configured WD 4.0 mm.
+    The fake routine reports guess + 0.004 mm. Slice n has B_n = (n - 1) t.
+    """
+
+    @staticmethod
+    def _run(monkeypatch, temp_dir, wd_guess):
+        guesses = []
+
+        def fake_run(**kwargs):
+            guess = kwargs["guess_wd_mm"]
+            guesses.append(guess)
+            assert kwargs["beam_name"] == "electron"
+            return af.AutofocusResult(
+                af.AutofocusMethod.SOBEL_BOUNDED,
+                guess,
+                guess + 0.004,
+                guess + 0.004,
+                1.0,
+                2.0,
+                9,
+                0,
+                False,
+            )
+
+        monkeypatch.setattr(img.autofocus, "run", fake_run)
+        monkeypatch.setattr(img, "set_view", lambda **kwargs: None)
+        monkeypatch.setattr(img, "prepare_imaging", lambda **kwargs: None)
+        general = SimpleNamespace(
+            slice_thickness_um=0.05,
+            stage_update_mode=tbt.StageUpdateMode.NEVER,
+            stage_update_interval_um=None,
+            log_filepath=temp_dir.joinpath("af.h5"),
+        )
+        log.create_file(general.log_filepath)
+        step = SimpleNamespace(
+            number=2,
+            name="sem",
+            autofocus_settings=af.AutofocusSettings(
+                True,
+                af.AutofocusMethod.SOBEL_BOUNDED,
+                af.SobelBoundedSettings(wd_guess=wd_guess, wd_change_per_advance=0.5),
+            ),
+        )
+        settings = tbt.ImageSettings(
+            microscope=None,
+            beam=tbt.ElectronBeam(settings=tbt.BeamSettings(working_dist_mm=4.0)),
+            detector=None,
+            scan=None,
+            bit_depth=None,
+        )
+        found = [
+            img.autofocus_apply(
+                step=step,
+                image_settings=settings,
+                general_settings=general,
+                slice_number=n,
+            ).beam.settings.working_dist_mm
+            for n in (1, 2, 3)
+        ]
+        return guesses, found
+
+    @pytest.mark.simulated
+    def test_nominal_plus_advance(self, monkeypatch, temp_dir):
+        guesses, found = self._run(
+            monkeypatch, temp_dir, af.WDGuess.NOMINAL_PLUS_ADVANCE
+        )
+        # Slice 1 guesses the configured WD (the old block added one t here).
+        assert guesses == pytest.approx([4.0, 4.000025, 4.00005], abs=1e-12)
+        assert found == pytest.approx([4.004, 4.004025, 4.00405], abs=1e-12)
+
+    @pytest.mark.simulated
+    def test_previous_plus_advance_reads_the_log(self, monkeypatch, temp_dir):
+        guesses, _ = self._run(monkeypatch, temp_dir, af.WDGuess.PREVIOUS_PLUS_ADVANCE)
+        # Each guess is the last logged WD plus k * 0.05 um = 0.000025 mm.
+        assert guesses == pytest.approx([4.0, 4.004025, 4.00805], abs=1e-12)

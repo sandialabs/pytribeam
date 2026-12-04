@@ -24,6 +24,8 @@ dependencies = [
     "pillow>=9.0",
     "opencv-python",
     "scikit-image",
+    "scipy",
+    "matplotlib",
     "pandas",
     "colorama",
     "importlib_resources; python_version < '3.9'",

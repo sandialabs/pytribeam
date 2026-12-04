@@ -92,6 +92,8 @@ class Constants(NamedTuple):
     - `position_dtype` (`np.dtype`): Data type for position dataset.
     - `laser_power_dtype` (`np.dtype`): Data type for laser power dataset.
     - `specimen_current_dtype` (`np.dtype`): Data type for specimen current dataset.
+    - `autofocus_dataset_name` (`str`): Name of the dataset for autofocus results.
+    - `autofocus_dtype` (`np.dtype`): Data type for autofocus dataset (WD in mm, advance in um).
     - `beam_types` (`list of str`): Types of beams (electron/ion).
     - `voltage_tol_ratio` (`float`): Tolerance ratio for voltage.
     - `current_tol_ratio` (`float`): Tolerance ratio for current.
@@ -194,6 +196,23 @@ class Constants(NamedTuple):
         [
             ("Slice", "<u4"),
             ("CI", "<f8"),
+            ("Timestamp", h5py.special_dtype(vlen=str)),
+            ("UNIX time", "<u8"),
+        ]
+    )
+    autofocus_dataset_name = "Autofocus"
+    autofocus_dtype = np.dtype(
+        [
+            ("Slice", "<u4"),
+            ("Guess WD", "<f8"),
+            ("Search WD", "<f8"),
+            ("WD", "<f8"),
+            ("Beam Advance", "<f8"),
+            ("Guess Sharpness", "<f8"),
+            ("Search Sharpness", "<f8"),
+            ("Evaluations", "<u4"),
+            ("Window Shifts", "<u1"),
+            ("On Boundary", "<u1"),
             ("Timestamp", h5py.special_dtype(vlen=str)),
             ("UNIX time", "<u8"),
         ]

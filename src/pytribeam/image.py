@@ -120,6 +120,7 @@ __all__ = [
     "grab_custom_resolution_frame",
     "grab_preset_resolution_frame",
     "image_operation",
+    "autofocus_apply",
     "imaging_detector",
     "imaging_device",
     "imaging_scan",
@@ -142,7 +143,9 @@ import pytribeam.constants as cs
 import pytribeam.insertable_devices as devices
 import pytribeam.types as tbt
 import pytribeam.utilities as ut
-from pytribeam.auto_functions import AutoFocusSettings, run_autofocus
+import pytribeam.advance as advance
+import pytribeam.autofocus as autofocus
+import pytribeam.log as log
 
 # from pytribeam.workflow_fib_ss import ShiftDistanceM
 
@@ -1999,67 +2002,15 @@ def image_operation(
     else:
         save_path = image_directory.joinpath(f"{slice_number:04}_{suffix:02}.tif")
 
-    # Bridge until Block 4 replaces this block with autofocus.run: config 1.3
-    # enables autofocus per step (step_general.autofocus). The routine settings
-    # below are still the hard-coded minimum-working-example values.
+    # Autofocus on the cut face (step_general.autofocus, config 1.3). Alignment
+    # images pass perform_autofocus=False, so they keep the configured WD.
     if step.autofocus_settings.enabled and perform_autofocus:
-        beam = image_settings.beam
-        microscope = image_settings.microscope
-        set_view(microscope=microscope, quad=beam.default_view)
-        prepare_imaging(img_settings=image_settings)
-
-        ## run autofocus
-
-        # get a starting guess
-        starting_wd_mm = image_settings.beam.settings.working_dist_mm
-        # WD should increase here
-        expected_wd_mm = (
-            starting_wd_mm
-            + slice_number
-            * general_settings.slice_thickness_um
-            * cs.Conversions.UM_TO_MM
+        image_settings = autofocus_apply(
+            step=step,
+            image_settings=image_settings,
+            general_settings=general_settings,
+            slice_number=slice_number,
         )
-        defocus_range_mm = 0.2
-        # creating the AutoFocusSettings object
-        af_bounds = (
-            (expected_wd_mm - defocus_range_mm) * cs.Conversions.MM_TO_M,
-            (expected_wd_mm + defocus_range_mm) * cs.Conversions.MM_TO_M,
-        )  # meters
-        if image_settings.beam.type == tbt.BeamType.ELECTRON:
-            af_beam = "electron"
-        elif image_settings.beam.type == tbt.BeamType.ION:
-            af_beam = "ion"
-        af_res = 768  # pixel width
-        af_hfw_large = 20.0e-6  # meters
-        af_dwell = 3e-6  # seconds
-        af_tolerance = 1e-6  # convergence tolerance (m)
-        af_testing = False
-        af_gaussian_fit = False
-
-        #
-        af_settings = AutoFocusSettings(
-            bounds=af_bounds,
-            beam=af_beam,
-            res=af_res,
-            hfw_large=af_hfw_large,
-            dwell=af_dwell,
-            tolerance=af_tolerance,
-            testing=af_testing,
-            gaussian_fit=af_gaussian_fit,
-        )
-
-        autofocus_wd_m = run_autofocus(
-            settings=af_settings,
-            microscope=microscope,
-            guess_wd_m=expected_wd_mm * cs.Conversions.MM_TO_M,
-        )
-
-        ## update working distance in image settings
-        updated_settings = image_settings.beam.settings._replace(
-            working_dist_mm=autofocus_wd_m * cs.Conversions.M_TO_MM
-        )
-        updated_beam = image_settings.beam._replace(settings=updated_settings)
-        image_settings = image_settings._replace(beam=updated_beam)
 
     collect_single_image(save_path=save_path, img_settings=image_settings)
     print(f"\tImage saved to {save_path}")
@@ -2072,3 +2023,66 @@ def image_operation(
     )
 
     return True
+
+
+def autofocus_apply(
+    *,
+    step: tbt.Step,
+    image_settings: tbt.ImageSettings,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+) -> tbt.ImageSettings:
+    """Run the step's autofocus, log it, and return settings with the new WD.
+
+    The guess uses the beam-side advance $B_n$ before this slice
+    (`advance.split`), so slice 1 centers on the configured WD. The old
+    hard-coded block used $n\,t$, one slice thickness too far.
+    `previous_plus_advance` reads this step's earlier results from the h5 log.
+    The returned settings change only `working_dist_mm`.
+    """
+
+    params = step.autofocus_settings.params
+    beam = image_settings.beam
+    microscope = image_settings.microscope
+    beam_advance_um = advance.split(
+        slice_number=slice_number,
+        slice_thickness_um=general_settings.slice_thickness_um,
+        mode=general_settings.stage_update_mode,
+        interval_um=general_settings.stage_update_interval_um,
+    ).beam_um
+    previous = None
+    if params.wd_guess is autofocus.WDGuess.PREVIOUS_PLUS_ADVANCE:
+        previous = autofocus.previous_select(
+            rows=log.autofocus_rows(
+                step_number=step.number,
+                step_name=step.name,
+                log_filepath=general_settings.log_filepath,
+            ),
+            slice_number=slice_number,
+        )
+    guess_wd_mm = autofocus.wd_guess_mm(
+        wd_guess=params.wd_guess,
+        nominal_wd_mm=beam.settings.working_dist_mm,
+        wd_change_per_advance=params.wd_change_per_advance,
+        beam_advance_um=beam_advance_um,
+        previous=previous,
+    )
+
+    set_view(microscope=microscope, quad=beam.default_view)
+    prepare_imaging(img_settings=image_settings)
+    result = autofocus.run(
+        settings=step.autofocus_settings,
+        microscope=microscope,
+        beam_name=beam.type.value,
+        guess_wd_mm=guess_wd_mm,
+    )
+    log.autofocus(
+        step_number=step.number,
+        step_name=step.name,
+        slice_number=slice_number,
+        log_filepath=general_settings.log_filepath,
+        result=result,
+        beam_advance_um=beam_advance_um,
+    )
+    updated_beam_settings = beam.settings._replace(working_dist_mm=result.wd_mm)
+    return image_settings._replace(beam=beam._replace(settings=updated_beam_settings))

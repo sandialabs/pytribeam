@@ -45,8 +45,7 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 - `src/pytribeam/image.py`, `fib.py`, `laser.py`, `insertable_devices.py`: hardware operations.
 - `src/pytribeam/advance.py`: the stage/beam split of each slice's advance and the FIB pattern offset (AutoScript-free).
 - `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, and shift conversion (AutoScript-free since Block 3).
-- `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser and the `METHODS` registry (AutoScript-free).
-- `src/pytribeam/auto_functions.py`: the first autofocus routine (to be ported into `autofocus.py`).
+- `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser, the `METHODS` registry, and the routines (`sobel_bounded`). AutoScript-free: it takes the microscope as an argument.
 - `src/pytribeam/workflow_fib_ss.py`: the FIB-only minimum working example (to be folded into `workflow.py`).
 - `src/pytribeam/log.py`: the HDF5 experiment log.
 - `src/pytribeam/GUI/`: the Tk GUI (configurator and runner).
@@ -83,6 +82,7 @@ These rules apply to new and touched code. The pre-1.0 cleanup brings the rest o
 6. **New YAML blocks reject unknown keys,** so a typo cannot fall back to a default.
 7. **Records are `NamedTuple`.** Logic lives in modules. The CLI and GUI stay thin.
 8. Keep lines at 88 characters (`ruff`).
+9. **Imports go at the top of the module,** in source and tests. Do not import inside functions, and do not use `pytest.importorskip` for packages the project depends on.
 
 ## Testing
 

@@ -61,6 +61,8 @@ import csv
 import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
+
+import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image, ImageDraw
 from skimage.feature import match_template
@@ -874,8 +876,6 @@ def plot_template_match_batch_differences(
     Optional[Path]
         The saved plot path, or ``None`` if no output path was provided.
     """
-
-    import matplotlib.pyplot as plt
 
     rows = list(rows)
 

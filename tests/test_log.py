@@ -9,6 +9,7 @@ import numpy as np
 import yaml
 
 # Local
+from pytribeam.autofocus import AutofocusMethod, AutofocusResult
 import pytribeam.log as log
 import pytribeam.types as tbt
 from pytribeam.constants import Constants
@@ -197,3 +198,51 @@ class TestStoreLogData:
 
         assert data["Slice"][0] == slice_number
         assert data["Slice"][1] == slice_number_2
+
+
+class TestAutofocusLog:
+    """log.autofocus and log.autofocus_rows (no microscope needed)."""
+
+    @staticmethod
+    def _result(wd_mm, guess_wd_mm=10.0):
+        return AutofocusResult(
+            method=AutofocusMethod.SOBEL_BOUNDED,
+            guess_wd_mm=guess_wd_mm,
+            search_wd_mm=wd_mm,
+            wd_mm=wd_mm,
+            guess_score=1.5,
+            search_score=2.5,
+            evaluations=11,
+            window_shifts=1,
+            on_boundary=False,
+        )
+
+    @pytest.mark.simulated
+    def test_round_trip(self, temp_dir):
+        path = temp_dir.joinpath("af_log.h5")
+        log.create_file(path=path)
+        for slice_number, wd_mm, advance_um in ((1, 10.0, 0.0), (2, 10.0123, 2.0)):
+            log.autofocus(
+                step_number=3,
+                step_name="sem",
+                slice_number=slice_number,
+                log_filepath=path,
+                result=self._result(wd_mm),
+                beam_advance_um=advance_um,
+            )
+        rows = log.autofocus_rows(step_number=3, step_name="sem", log_filepath=path)
+        assert rows == [(1, 10.0, 0.0), (2, pytest.approx(10.0123), 2.0)]
+        with h5py.File(path, "r") as file:
+            data = file[f"03_sem/{Constants.autofocus_dataset_name}"][()]
+            units = file[f"03_sem/{Constants.autofocus_dataset_name}"].attrs["Units"]
+        assert data["Evaluations"][-1] == 11
+        assert data["Window Shifts"][-1] == 1
+        assert data["Guess Sharpness"][-1] == pytest.approx(1.5)
+        assert b"WD [mm]" in units
+
+    @pytest.mark.simulated
+    def test_rows_missing_file_or_dataset(self, temp_dir):
+        path = temp_dir.joinpath("absent.h5")
+        assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []
+        log.create_file(path=path)
+        assert log.autofocus_rows(step_number=1, step_name="x", log_filepath=path) == []

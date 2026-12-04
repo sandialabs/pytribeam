@@ -14,12 +14,12 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 | 0 | Notes, `AGENTS.md`, GUI double-call fix | done, committed (56a2817) | none (7-line deletion) | not run | not run |
 | 1 | Guide: YAML 1.3 spec, example file, sign conventions | done, committed (04abeaf) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
 | 2 | `advance.py`: stage/beam split, pattern offset, WD factor $k$ | done, committed (672809e) | 78 detached in `tests/test_advance.py`; 8 of 8 mutations caught | n/a (pure) | n/a (pure) |
-| 3 | types + factory for YAML 1.3; stage moves follow `stage_update_mode` | done, ready to commit | 180 detached (`test_advance`, `test_autofocus`, `test_alignment`); 17 simulated in `test_factory.py`, 3 in `test_stage.py`, 1 GUI test; 9 of 9 mutations caught | 739 of 739 pass (737 in the full run, plus the 2 fixed tests re-run: 7 of 7 matched pass) | not run |
-| 4 | `autofocus.py` registry and `sobel_bounded` | not started | | | |
+| 3 | types + factory for YAML 1.3; stage moves follow `stage_update_mode` | done, committed (9717456) | 180 detached (`test_advance`, `test_autofocus`, `test_alignment`); 17 simulated in `test_factory.py`, 3 in `test_stage.py`, 1 GUI test; 9 of 9 mutations caught | 739 of 739 pass (737 in the full run, plus the 2 fixed tests re-run: 7 of 7 matched pass) | not run |
+| 4 | `autofocus.run`, `sobel_bounded` routine, h5 `Autofocus` log, `previous_plus_advance`; delete `auto_functions.py` | done, not committed | 64 detached in `test_autofocus.py` (29 new for the routine); 4 simulated (2 `TestAutofocusApply`, 2 `TestAutofocusLog`); 11 of 11 mutations caught | 773 passed, 36 skipped (before the import move; re-run pending) | not run |
 | 5 | Alignment control loop in `alignment.py`, h5 logging | not started | | | |
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
 
-Test count in the sandbox: 204 pass. That is 118 `test_advance.py`, 35 `test_autofocus.py`, 27 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
+Test count in the sandbox: 233 pass. That is 118 `test_advance.py`, 64 `test_autofocus.py`, 27 `test_alignment.py`, 4 `test_command_line.py`, and 20 `test__package_metadata.py`.
 The other 23 test files fail to collect here, because the sandbox has no AutoScript.
 With a throwaway AutoScript stub (see `AGENTS.md`), `tests/gui/test_gui_experiment_controller.py` passes 64 of 64, and `test_factory.py` and `test_stage.py` collect 39 and 19 tests. The stub does not stand in for the simulator.
 The simulated tier first ran on Block 3 (offline machine, Python 3.8.12, 2026-12-03): 737 passed, 2 failed, 35 skipped (hardware only), 774 collected.
@@ -81,8 +81,12 @@ Baseline claims carried from the code, not re-measured:
     `every_slice` gives $m = n$, so the verified +Z math runs exactly as before (detached test: slices 1 to 400; simulated test: the `test_pretilt` numbers). `never` gives $m = 1$. `interval` raises `NotImplementedError` (decision 2).
     Without this change, a `never` file run from the GUI would have moved the stage every slice. `workflow_fib_ss` used to skip the move through the FIB_SS branch of `target_position`, and Block 3 rejects FIB_SS. (Agent, Block 3.)
 23. **Bridges until Block 6.** The CLI (`workflow.run_experiment_cli`) raises `NotImplementedError` for any mode other than `every_slice`, because only the GUI runner dispatches `never` steps to `workflow_fib_ss.perform_fibss_step`.
-    `image.image_operation` still runs the hard-coded autofocus values when `step_general.autofocus.enabled` is true. Block 4 replaces them with the parsed settings. (Agent, Block 3.)
+    *(Autofocus part resolved in Block 4: `image.autofocus_apply` passes the parsed settings to `autofocus.run`.)*
 24. **Config parsing stays in two styles until the 1.0 version lock-down.** The Block 3 parsers move to `schema` then (pre-1.0 cleanup item 2). (User, 2026-12-03.)
+25. **`sobel_bounded` keeps the live-scan acquisition.** The beam scans while the WD changes, and each frame is read 1.1 frame times after the change, so a frame can mix two WDs. A full `grab_frame` per evaluation was too slow on the microscope. (User, 2026-12-03.)
+26. **Autofocus results go to the h5 log in Block 4, not Block 5.** Each run appends a row to `<step>/Autofocus` (guess, search result, WD used, $B_n$, both scores, evaluations, window shifts, on-boundary flag). `previous_plus_advance` reads the last row of an earlier slice, so it survives a GUI restart. (User chose the log over in-memory state, 2026-12-03.)
+27. **Autofocus routine fixes in Block 4** (see the table on the design page): the guess uses $B_n$ (slice 1 at the configured WD, not one $t$ beyond it); the boundary margin is 5% of the window width; the window shifts at most once, then warns. The guess-versus-result comparison and the 0.75 shift fraction are unchanged. Unused code in `auto_functions.py` (background, prominence, FFT metrics, plot) was not ported. (Agent, Block 4.)
+28. **The built-in AutoScript autofocus is a candidate second method.** `microscope.auto_functions.run_auto_focus(RunAutoFocusSettings(...))`, with `Standard` and `Volumescope` variants. It registers as a new `method` with its own keys. Not built. (User, 2026-12-03.)
 
 ## Open questions
 
@@ -91,17 +95,18 @@ Baseline claims carried from the code, not re-measured:
    +Z handles it because the stage absorbs the advance. The correction must account for the pre-tilt, because EBSD images the face with the electron beam at another tilt (decision 15). The math must be derived, then verified on hardware.
    Starting point, **unverified**: at the EBSD setup ($\theta = 70°$), a face recession $B$ moves the face $B \sin 70° = 0.940\,B$ in the image plane and $B \cos 70° = 0.342\,B$ along the beam.
    The scan-box shift therefore starts from $0.940\,B$ along the tilt direction, before any tilt-correction foreshortening. The sign and the image axis still have to be derived.
-3. *(Resolved: decision 18.)* Still open: compare the computed $k$ with the slope of logged autofocus WD versus slice, once Block 5 logs it.
+3. *(Resolved: decision 18.)* Still open: compare the computed $k$ with the slope of the logged autofocus WD versus slice. The `Autofocus` log dataset exists since Block 4.
 4. *(Resolved: decision 15. Projection factor 1 holds when the ion beam is perpendicular to the top surface.)*
 5. The residual pattern-shift sign ($-\Delta y_\text{image}$) is unverified. It needs a deliberate known pattern shift on hardware.
 6. *(Resolved: decision 10.)*
 7. Should `offset_slices` stay, or does the YAML pattern center cover it?
 8. Does `factory.beam_shift_limit_um` read about 50 µm (electron) and 25 µm (ion) on the microscope? The unit (meters) and the simulator value (±1 m) are confirmed. On the simulator, `max_beam_shift_um: null` sets no practical limit.
+9. Does Block 4's `sobel_bounded` match the minimum working example on the microscope? Compare the WD found and the time per run. Expected changes: slice 1 guesses $t$ lower (off-by-one fix), and a peak within 20 µm of a bound now shifts the window (it shifted only within about 0.8 µm before). The run time is computed from the code at about 42 s for 15 evaluations; it has not been measured.
 
 ## Path forward
 
-1. The user runs the simulated tier for Block 3 and commits it.
-2. Blocks 4 to 6, one at a time, each ending with tests and a proposed commit.
+1. The user runs the simulated tier for Block 4 and commits it.
+2. Blocks 5 and 6, one at a time, each ending with tests and a proposed commit. Then a hardware autofocus run (open question 9).
 3. After Block 6: a hardware session to check open questions 3 and 5.
 
 ## Pre-1.0 cleanup (release blockers, not started)
@@ -123,6 +128,8 @@ Before the 1.0 release:
 6. Remove the duplicate `get_available_detector_*` and `get_available_insertable_*` functions in image.py (defined at :150-302 and again at :409-526).
 7. Remove the unused `Constants.yml_schema_version = "1.0"` (constants.py:136), or make it the single source of the version.
 8. Retire the `SectioningAxis` values `X+`, `X-`, `Y+`, `Y-` or implement them. Today `stage.target_position` raises for all four.
+9. *Done in Block 4:* `alignment.py` imports `matplotlib.pyplot` at the top of the module (`AGENTS.md` style rule 9).
+10. *Done in Block 4:* `pyproject.toml` declares `scipy` (used by `autofocus.py`) and `matplotlib` (used by `alignment.py`). Before this, `scipy` came only through `scikit-image`, and `matplotlib` was absent from `uv.lock`; the microscope had it from the AutoScript environment.
 
 How to stage this cleanup is still open. It needs its own discussion.
 
@@ -161,3 +168,14 @@ How to stage this cleanup is still open. It needs its own discussion.
   `test_image_alignment_above_physical_limit` used a fixed 1e6 µm, which equals the simulator's limit. The test now reads the limit, accepts the limit itself, and rejects 1.01 times the limit.
   Correction: the Block 3 report called the `test_factory.py` lint findings "4 F401". There are 7 (4 F401, 1 E711, 2 E712), all present in HEAD.
   Re-run after the fix: 7 of 7 passed. The filter matched 7 tests, not the 3 the agent predicted, because `test_fib` is also a prefix of `test_fib_ss_*` and `test_fib_never_*`.
+- Block 4: added the `sobel_bounded` routine to `autofocus.py` (`run`, `search_bounded`, `wd_guess_mm`, `previous_select`, `sobel_variance`, `frame_at_wd`) and the `run` field of `MethodEntry`.
+  `image.autofocus_apply` replaced the hard-coded block in `image_operation`. It logs each run with the new `log.autofocus` and reads back with `log.autofocus_rows`.
+  Deleted `auto_functions.py`. Nothing imported it except `image.py`.
+  The user kept the live-scan acquisition (decision 25) and chose the h5 log for `previous_plus_advance` (decision 26).
+  Tests: 29 new detached tests in `test_autofocus.py` (guess, previous selection, search with an analytic Gaussian peak, Sobel score, the routine against a fake microscope), and 4 simulated tests. Mutations: 8 in `autofocus.py` and 3 in `image.autofocus_apply`, each caught by 1 to 4 tests.
+  The first draft of the keep-the-guess test asserted conditionally, so it would not fail reliably. It now forces the search result and asserts the guess wins.
+  The simulated tests ran here only through the AutoScript stub with the skip removed. They have not run on the simulator.
+- Block 4 review: the user asked for module-level imports. `autofocus.py` had imported `numpy` and `scipy` inside functions, and the tests used function-level imports and `pytest.importorskip`. All imports now sit at the top of each module, and `AGENTS.md` gained style rule 9.
+  Simulated tier on Block 4, before this change (offline machine, 2026-12-03): the three changed test files gave 97 passed, 2 skipped; the full suite gave 773 passed, 36 skipped. The import move changes no behavior; the re-run is pending.
+  Also moved `import matplotlib.pyplot` in `alignment.py` to the top, and declared `scipy` and `matplotlib` in `pyproject.toml`. The user regenerates `uv.lock` with `uv lock`; the sandbox has no `uv`.
+
