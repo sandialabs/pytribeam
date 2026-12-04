@@ -15,7 +15,6 @@ import anybadge
 from colorama import Fore, init
 
 import itertools
-import sys
 import threading
 import time
 import tomli
@@ -235,6 +234,297 @@ class Spinner:
             self._thread.join(timeout=1.5)
 
 
+_OUTCOME_RE = re.compile(
+    r"^(?P<nodeid>\S.*?::.+?) (?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b"
+)
+_COLLECTED_RE = re.compile(
+    r"\bcollected (?P<count>\d+) items?(?: / \d+ deselected / (?P<selected>\d+) selected)?"
+)
+# Higher rank wins when a test reports twice (e.g. PASSED, then ERROR in teardown).
+_OUTCOME_RANK = {
+    "SKIPPED": 0,
+    "XFAIL": 0,
+    "PASSED": 1,
+    "XPASS": 1,
+    "FAILED": 2,
+    "ERROR": 3,
+}
+
+
+def _format_duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
+
+
+def _pick_glyphs() -> dict:
+    """Use unicode glyphs when the console can encode them (old Windows consoles may not)."""
+    fancy = {"pass": "✓", "fail": "✗", "skip": "⊘", "full": "█", "empty": "░", "edge": "▕▏"}
+    try:
+        "".join(fancy.values()).encode(sys.stdout.encoding or "ascii")
+        return fancy
+    except (UnicodeEncodeError, LookupError):
+        return {"pass": "+", "fail": "x", "skip": "s", "full": "#", "empty": "-", "edge": "[]"}
+
+
+class TestProgress:
+    """Incrementally parses `pytest -v` output from a log file while pytest runs."""
+
+    def __init__(self, log_file: Path):
+        self.log_file = log_file
+        self.total: int | None = None
+        self.results: dict[str, str] = {}  # nodeid -> outcome, in completion order
+        self.current: str | None = None
+        self.current_started = 0.0
+        self.start_time = time.monotonic()
+        self._offset = 0
+        self._partial = b""
+
+    def poll(self) -> None:
+        try:
+            with self.log_file.open("rb") as f:
+                f.seek(self._offset)
+                chunk = f.read()
+        except OSError:
+            return
+        if not chunk:
+            return
+        self._offset += len(chunk)
+
+        lines = (self._partial + chunk).split(b"\n")
+        self._partial = lines.pop()
+        for raw in lines:
+            self._handle_line(raw.decode("utf-8", errors="replace").rstrip("\r"))
+
+        # An unterminated "path::test " line is the test that is running right now.
+        partial = self._partial.decode("utf-8", errors="replace").strip()
+        if _OUTCOME_RE.match(partial):
+            # Outcome is written before the newline; the test is effectively finished.
+            self.current = None
+        elif "::" in partial and not partial.startswith(("FAILED", "ERROR")):
+            if partial != self.current:
+                self.current = partial
+                self.current_started = time.monotonic()
+
+    def _handle_line(self, line: str) -> None:
+        if self.total is None:
+            match = _COLLECTED_RE.search(line)
+            if match:
+                self.total = int(match.group("selected") or match.group("count"))
+                return
+        match = _OUTCOME_RE.match(line)
+        if not match:
+            return
+        nodeid, outcome = match.group("nodeid"), match.group("outcome")
+        previous = self.results.get(nodeid)
+        if previous is None or _OUTCOME_RANK[outcome] >= _OUTCOME_RANK[previous]:
+            self.results[nodeid] = outcome
+        if nodeid == self.current:
+            self.current = None
+
+    @property
+    def done(self) -> int:
+        return len(self.results)
+
+    def count(self, *outcomes: str) -> int:
+        return sum(1 for o in self.results.values() if o in outcomes)
+
+    @property
+    def passed(self) -> int:
+        return self.count("PASSED", "XPASS")
+
+    @property
+    def failed(self) -> int:
+        return self.count("FAILED", "ERROR")
+
+    @property
+    def skipped(self) -> int:
+        return self.count("SKIPPED", "XFAIL")
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.start_time
+
+    def eta(self) -> float | None:
+        if not self.total or not self.done or self.done >= self.total:
+            return None
+        return self.elapsed / self.done * (self.total - self.done)
+
+    def failures(self) -> list[str]:
+        return [n for n, o in self.results.items() if o in ("FAILED", "ERROR")]
+
+
+class TestProgressSpinner(Spinner):
+    """Spinner that shows a live pytest progress bar, tallies, ETA, and the active test."""
+
+    FRAME = 0.1
+    BAR_WIDTH = 20
+
+    def __init__(self, message: str, log_file: Path, *, hardware: bool = False):
+        super().__init__(message)
+        self.progress = TestProgress(log_file)
+        self.glyphs = _pick_glyphs()
+        if hardware:
+            self.words = [
+                "Aligning",
+                "Rastering",
+                "Imaging",
+                "Milling",
+                "Focusing",
+                "Stigmating",
+                "Tilting",
+                "Scanning",
+                "Polishing",
+                "Etching",
+                "Sputtering",
+                "Detecting",
+                "Pumping",
+                "Calibrating",
+                "Dwelling",
+                "Blanking",
+            ]
+            self.fail_words = ["Charging", "Drifting", "Defocusing", "Arcing"]
+        else:
+            self.fail_words = [
+                "Burning",
+                "Scorching",
+                "Charring",
+                "Curdling",
+                "Overcooking",
+                "Splattering",
+                "Smoking",
+            ]
+        self._word_width = max(len(w) for w in self.words + self.fail_words)
+        self._word_from = ""
+        self._word_to = self._random_status()
+        self._word_pos = 0
+        self._word_changed = time.monotonic()
+
+    def _random_status(self) -> str:
+        if getattr(self, "progress", None) and self.progress.failed:
+            return random.choice(self.fail_words)
+        return random.choice(self.words)
+
+    def _word(self) -> str:
+        """The status word, typed over the previous one a letter per frame."""
+        if self._word_pos >= len(self._word_to):
+            if time.monotonic() - self._word_changed > self.delay:
+                self._word_from, self._word_to = self._word_to, self._random_status()
+                self._word_pos = 0
+            word = _color_text(self._word_to.ljust(self._word_width), "yellow")
+            return word
+
+        i = self._word_pos
+        s = (self._word_to[: i + 1] + self._word_from[i + 1 :]).ljust(self._word_width)
+        self._word_pos += 1
+        if self._word_pos >= len(self._word_to):
+            self._word_changed = time.monotonic()
+        return (
+            _color_text(s[:i], "yellow")
+            + _color_text(s[i].upper(), "green")
+            + _color_text(s[i + 1 :], "blue")
+        )
+
+    def _bar(self) -> str:
+        """Progress bar whose filled cells are colored by the outcomes they cover."""
+        p, g = self.progress, self.glyphs
+        outcomes = list(p.results.values())
+        cells = []
+        for j in range(self.BAR_WIDTH):
+            lo = j * p.total // self.BAR_WIDTH
+            hi = max((j + 1) * p.total // self.BAR_WIDTH, lo + 1)
+            covered = outcomes[lo:hi]
+            if not covered:
+                cells.append(g["empty"])
+            elif any(o in ("FAILED", "ERROR") for o in covered):
+                cells.append(_color_text(g["full"], "red"))
+            elif any(o in ("PASSED", "XPASS") for o in covered):
+                cells.append(_color_text(g["full"], "green"))
+            else:
+                cells.append(_color_text(g["full"], "yellow"))
+        return g["edge"][0] + "".join(cells) + g["edge"][1]
+
+    def _line(self, word: str) -> str:
+        p, g = self.progress, self.glyphs
+        parts = [f"{self.message}... ", word, " "]  # visible text is ANSI-free below
+        plain = [f"{self.message}... ", " " * self._word_width, " "]
+
+        if p.total:
+            bar = self._bar()
+            parts.append(bar + " ")
+            plain.append("x" * (self.BAR_WIDTH + 2) + " ")
+            counter = f"{p.done}/{p.total} "
+        else:
+            counter = f"{p.done} "
+        parts.append(counter)
+        plain.append(counter)
+
+        tallies = [
+            (f"{g['pass']}{p.passed}", "green"),
+            (f"{g['fail']}{p.failed}", "red" if p.failed else "white"),
+            (f"{g['skip']}{p.skipped}", "yellow"),
+        ]
+        parts.append(" ".join(_color_text(t, c) for t, c in tallies))
+        plain.append(" ".join(t for t, _ in tallies))
+
+        timing = f" | {_format_duration(p.elapsed)}"
+        eta = None if self._stop_event.is_set() else p.eta()
+        if eta is not None:
+            timing += f", ~{_format_duration(eta)} left"
+        parts.append(timing)
+        plain.append(timing)
+
+        if p.current:
+            path, _, name = p.current.partition("::")
+            label = f"{Path(path).name}::{name}"
+            running = f" ({_format_duration(time.monotonic() - p.current_started)})"
+            width = shutil.get_terminal_size((100, 20)).columns - 1
+            room = width - len("".join(plain)) - len(" | ") - len(running)
+            if room >= 8:
+                if len(label) > room:
+                    label = "..." + label[-(room - 3) :]
+                parts.append(" | " + _color_text(label, "cyan") + running)
+
+        return "".join(parts)
+
+    def _spin(self) -> None:
+        while not self._stop_event.is_set():
+            self.progress.poll()
+            sys.stdout.write("\r\033[K" + self._line(self._word()))
+            sys.stdout.flush()
+            if self._stop_event.wait(self.FRAME):
+                break
+
+        self.progress.poll()
+        self.progress.current = None
+        if self._final_status == "interrupted":
+            status = _color_text("interrupted".ljust(self._word_width), "yellow")
+        elif self.progress.failed or self._final_status != "done":
+            status = _color_text("failed".ljust(self._word_width), "red")
+        else:
+            status = _color_text("done".ljust(self._word_width), "green")
+        sys.stdout.write("\r\033[K" + self._line(status) + "\n")
+        sys.stdout.flush()
+
+    def print_summary(self) -> None:
+        p, g = self.progress, self.glyphs
+        breakdown = [
+            (p.count("PASSED"), "passed", "green"),
+            (p.count("FAILED"), "failed", "red"),
+            (p.count("ERROR"), "errors", "red"),
+            (p.count("SKIPPED"), "skipped", "yellow"),
+            (p.count("XFAIL"), "xfailed", "yellow"),
+            (p.count("XPASS"), "xpassed", "yellow"),
+        ]
+        text = ", ".join(_color_text(f"{n} {label}", c) for n, label, c in breakdown if n)
+        print(f"{p.done} tests in {_format_duration(p.elapsed)}: {text or 'none ran'}")
+        for nodeid in p.failures():
+            print(_color_text(f"  {g['fail']} {nodeid} ({p.results[nodeid]})", "red"))
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Command-line interface for running selected actions."
@@ -267,15 +557,17 @@ def run_to_log(
     *,
     check: bool = True,
     spinner_message: str | None = None,
+    spinner: Spinner | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    spinner = Spinner(spinner_message) if spinner_message else None
-    proc = None
+    if spinner is None and spinner_message:
+        spinner = Spinner(spinner_message)
+    status = "failed"
 
     try:
-        if spinner:
-            spinner.start()
-
+        # Truncate the log before the spinner starts so it never reads a stale log.
         with log_file.open("w", encoding="utf-8") as f:
+            if spinner:
+                spinner.start()
             proc = subprocess.run(
                 cmd,
                 stdout=f,
@@ -283,15 +575,13 @@ def run_to_log(
                 text=True,
                 check=False,
             )
+        status = "done" if proc.returncode == 0 else f"failed (exit {proc.returncode})"
     except KeyboardInterrupt:
-        if spinner:
-            spinner.stop(status="interrupted")
-    except Exception:
-        if spinner:
-            spinner.stop(status="failed")
+        status = "interrupted"
+        raise
     finally:
         if spinner:
-            spinner.stop(status="done")
+            spinner.stop(status=status)
 
     if check and proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd)
@@ -509,11 +799,15 @@ def run_tests_and_store_coverage() -> int:
         print(f"ERROR: Could not determine test description: {exc}", file=sys.stderr)
         return 2
 
-    cmd = ["pytest"]
-    if is_hardware_mode(test_description):
+    hardware = is_hardware_mode(test_description)
+    # -v puts one line per test in the log, which the progress spinner parses.
+    cmd = ["pytest", "-v"]
+    if hardware:
         cmd.append("-x")
 
-    result = run_to_log(cmd, PYTEST_LOG, check=False, spinner_message="Running tests")
+    spinner = TestProgressSpinner("Running tests", PYTEST_LOG, hardware=hardware)
+    result = run_to_log(cmd, PYTEST_LOG, check=False, spinner=spinner)
+    spinner.print_summary()
     pytest_rc = result.returncode
 
     if pytest_rc != 0:
