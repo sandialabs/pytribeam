@@ -127,6 +127,8 @@ __all__ = [
     "imaging_device",
     "imaging_scan",
     "prepare_imaging",
+    "read_beam_device",
+    "read_view",
     "set_beam_device",
     "set_detector",
     "set_view",
@@ -1723,11 +1725,27 @@ def set_view(
 
     - `microscope` (`tbt.Microscope`): The microscope object to configure.
     - `quad` (`tbt.ViewQuad`): The imaging view to select: - 1 is upper left - 2 is upper right - 3 is lower left - 4 is lower right
+    """
+    microscope.imaging.set_active_view(quad.value)
+
+
+def read_beam_device(
+    microscope: tbt.Microscope,
+) -> tbt.Device:
+    """
+    Reads the active imaging device.
+
+    This function reads the imaging device of the active view on the microscope.
+
+    ## Parameters
+
+    - `microscope` (`tbt.Microscope`): The microscope object to read from.
 
     ## Returns
 
-    - `bool`: True if the active view is set successfully, False otherwise."""
-    microscope.imaging.set_active_view(quad.value)
+    - `tbt.Device`: The active imaging device.
+    """
+    return tbt.Device(microscope.imaging.get_active_device())
 
 
 def set_beam_device(
