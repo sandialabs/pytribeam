@@ -134,13 +134,22 @@ Let $B_n$ be the beam-side advance before slice $n$ (see **stage_update_mode** i
     - **previous_plus_advance**: guess $= \text{WD}_\text{prev} + k\,(B_n - B_\text{prev})$, where $\text{WD}_\text{prev}$ is the working distance this step's autofocus found on its last run, and $B_\text{prev}$ is the beam-side advance at that run. The first run uses **nominal_plus_advance**. This option tracks slow drift that the advance alone does not predict.
 
     With **stage_update_mode: every_slice**, $B_n = 0$, so the guess stays at the configured (or previous) working distance.
-- **wd_change_per_advance** (*float*): The working-distance change per unit of beam-side advance, unitless (mm per mm). Positive means the working distance grows as the face recedes. Default `1.0`, the factor the first FIB-only experiments used.
+- **wd_change_per_advance** (*float*): The working-distance change per unit of beam-side advance, unitless (mm per mm). It is never negative: the beam sees the cut face only from the open trench side, so the face always recedes away from the beam. Measured on hardware, the electron-beam WD increases over slices with fixed stage positions.
 
-  Geometrically, $k = \cos\theta$, where $\theta$ is the angle between the imaging beam and the cut-face normal. For example, $\theta = 0°$ (face perpendicular to the beam) gives $k = 1.0$, and $\theta = 70°$ (an EBSD setup) gives $k = 0.342$.
-  In FIB-only runs the stage often cannot turn the face toward the electron beam, so $\theta$ depends on **pre_tilt_deg**, the step's stage tilt **t_deg**, and **rotation_side**.
+  Geometrically, $k = \cos\theta$, where $\theta$ is the angle between the imaging beam and the cut-face normal.
+  Default `null`, which computes $k$ for electron-beam steps from **pre_tilt_deg** ($\varphi$), the step's **t_deg** ($T$), and **rotation_side** ($s = +1$ for **fsl_mill**, $-1$ for **fib_mill**):
 
-  > [!NOTE]
-  > The plan is for pytribeam to compute $k$ from those three values. The derivation is a draft under review on the [stage-update design page](../../../dev/stage_update_design.md). Until it is verified, set this key by hand.
+  $$ k = \lvert \sin(s\,\varphi + T) \rvert . $$
+
+  | Example | $\varphi$ | $T$ | side | $k$ |
+  |---|---|---|---|---|
+  | SEM image at the FIB normal-incidence position | 36° | 16° | fsl_mill | 0.788 |
+  | SEM image at zero stage tilt | 36° | 0° | fsl_mill | 0.588 |
+  | Cut face perpendicular to the electron beam | 36° | 54° | fsl_mill | 1.000 |
+  | EBSD setup, face normal 70° from the beam | 0° | 20° | fsl_mill | 0.342 |
+
+  The formula assumes a FIB cut face perpendicular to the sample top surface, a trench that runs along the stage X axis, and steps that differ in rotation only by 0° or 180°. The [stage-update design page](../../../dev/stage_update_design.md) has the derivation.
+  Set a number to override the computed value. A number is required for ion-beam image steps and for **rotation_side: ebeam_normal**, where the formula does not apply.
 
 - **search_range_mm** (*float*): The half-width of the search window around the guess, in millimeters. Must be greater than 0.0. Default `0.2`.
 - **resolution_width_px** (*int*): The autofocus image width in pixels. One of `768`, `1536`, `3072`, `6144`. Default `768`.

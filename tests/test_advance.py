@@ -269,3 +269,77 @@ def test_pattern_offset_rejects_bad_offset_slices(o_slices):
 def test_pattern_offset_rejects_axis_string():
     with pytest.raises(TypeError):
         _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance("y", 1, 0))
+
+
+# --- wd_change_per_advance ----------------------------------------------------
+
+# alpha = s * pre_tilt + T; k = |sin(alpha)|. Values from the design page table.
+WD_TABLE = [
+    # pre_tilt, T, side, k
+    (36.0, 16.0, 1, math.sin(math.radians(52.0))),  # FIB normal-incidence position
+    (36.0, 0.0, 1, math.sin(math.radians(36.0))),
+    (36.0, 54.0, 1, 1.0),  # face perpendicular to the electron beam
+    (0.0, 52.0, 1, math.sin(math.radians(52.0))),
+    (0.0, 52.0, -1, math.sin(math.radians(52.0))),  # zero pre-tilt: side is moot
+    (30.0, 30.0, -1, 0.0),  # top surface faces the beam: cut face is edge-on
+    (36.0, -60.0, 1, math.sin(math.radians(24.0))),
+]
+
+
+@pytest.mark.parametrize("pre_tilt, tilt, side, k", WD_TABLE)
+def test_wd_change_per_advance_table(pre_tilt, tilt, side, k):
+    got = adv.wd_change_per_advance(
+        pre_tilt_deg=pre_tilt, stage_tilt_deg=tilt, rotation_side_sign=side
+    )
+    assert got == pytest.approx(k, abs=1e-12)
+
+
+def test_wd_change_per_advance_numbers():
+    # Rounded values quoted in the guide and the design page.
+    def k(p, t, s):
+        return adv.wd_change_per_advance(
+            pre_tilt_deg=p, stage_tilt_deg=t, rotation_side_sign=s
+        )
+
+    assert round(k(36.0, 16.0, 1), 3) == 0.788
+    assert round(k(36.0, 0.0, 1), 3) == 0.588
+    # EBSD: face normal 70 deg from the beam, |sin(alpha)| = cos(70 deg).
+    assert round(k(0.0, 20.0, 1), 3) == 0.342
+
+
+def test_wd_change_per_advance_never_negative():
+    for p in range(-60, 61, 5):
+        for t in range(-60, 61, 5):
+            for s in (1, -1):
+                got = adv.wd_change_per_advance(
+                    pre_tilt_deg=float(p), stage_tilt_deg=float(t), rotation_side_sign=s
+                )
+                assert 0.0 <= got <= 1.0
+
+
+def test_wd_change_per_advance_rotation_side_flips_pre_tilt():
+    # fib_mill (-1) at pre-tilt p equals fsl_mill (+1) at pre-tilt -p.
+    a = adv.wd_change_per_advance(
+        pre_tilt_deg=36.0, stage_tilt_deg=10.0, rotation_side_sign=-1
+    )
+    b = adv.wd_change_per_advance(
+        pre_tilt_deg=-36.0, stage_tilt_deg=10.0, rotation_side_sign=1
+    )
+    assert a == pytest.approx(b, abs=1e-12)
+    assert a == pytest.approx(math.sin(math.radians(26.0)), abs=1e-12)
+
+
+@pytest.mark.parametrize("side", [0, 2, True, 1.0, "fsl_mill"])
+def test_wd_change_per_advance_rejects_bad_side(side):
+    with pytest.raises(ValueError, match="rotation_side_sign"):
+        adv.wd_change_per_advance(
+            pre_tilt_deg=36.0, stage_tilt_deg=16.0, rotation_side_sign=side
+        )
+
+
+@pytest.mark.parametrize("value", [None, "36", True])
+def test_wd_change_per_advance_rejects_bad_angle(value):
+    with pytest.raises(ValueError, match="must be a number"):
+        adv.wd_change_per_advance(
+            pre_tilt_deg=value, stage_tilt_deg=16.0, rotation_side_sign=1
+        )

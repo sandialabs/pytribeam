@@ -66,11 +66,11 @@ This reproduces `nominal_fib_pattern_advance_um` (workflow_fib_ss.py:743) in `ne
 > The advance is a linear shift in the patterning frame. This is valid only when the ion beam is perpendicular to the sample top surface.
 > In that geometry the FIB looks down on the top surface, which holds the fiducial, and cuts perpendicular to it (user, 2026-12-03).
 
-## Cut-face incidence angle (draft, needs user check)
+## Cut-face incidence angle
 
 The autofocus guess (`wd_change_per_advance`, $k$) and any EBSD scan-box shift both depend on the angle $\theta$ between the electron beam and the receding cut face.
 In FIB-only runs, the stage often cannot turn the face toward the electron beam, so $\theta$ must come from the pre-tilt, the step's stage tilt, and its rotation side.
-This section derives $\theta$. **Hardware has not verified it, and the user has not yet reviewed it.**
+This section derives $\theta$. The user confirmed assumptions 1 to 3 and the sign (2026-12-03). The $|k|$ values have not been measured against logged autofocus results.
 
 ### Frames and anchors
 
@@ -99,7 +99,7 @@ The laser travels along $(0, -\sin 60°, -\cos 60°)$, from the +Y side at 60° 
 
 ### FIB-only cut face
 
-Assumptions, each to be confirmed by the user:
+Assumptions (confirmed by the user, 2026-12-03):
 
 1. The ion column sits 52° from the electron column, on the −Y side, so the ion beam travels along $(0, \sin 52°, -\cos 52°)$.
    Normal incidence needs $\alpha = 52°$. For $\varphi = 36°$ this is `fsl_mill` with $T = 16°$. `fib_mill` would need $T = 88°$, beyond the stage range.
@@ -120,9 +120,15 @@ Example values for $\varphi = 36°$, `fsl_mill` (numerical check):
 
 For the EBSD setup, the face normal sits 70° from the beam, so $|\sin\alpha| = \cos 70°$. That gives $|k| = 0.342$ and an in-image shift of $0.940$ per unit advance.
 
+### Sign of $k$
+
+$k > 0$ whenever the electron beam can see the cut face. The beam sees the face only from the open trench side, so removing material moves the face away from the beam and the WD grows.
+The user measured this on hardware: with fixed stage positions, the electron-beam autofocus WD increases over slices (2026-12-03).
+So $k = |\sin\alpha|$, implemented as `advance.wd_change_per_advance(*, pre_tilt_deg, stage_tilt_deg, rotation_side_sign)`.
+When $\alpha$ is near 0°, the top surface faces the beam, the cut face is edge-on, and $k \to 0$.
+
 ### Not yet determined
 
-- **The sign $\sigma$.** It depends on which side of the fiducial the trench opens, and on how the FIB image y axis maps to the chamber. One observation settles it: over about 20 slices, does the autofocus WD rise or fall?
 - **The in-image direction**, and how tilt correction foreshortens it. This is needed for the EBSD scan box.
 - **The 52° column angle.** It is an instrument fact the user supplied, not a value in the code. `constants.py` has no column angles.
 

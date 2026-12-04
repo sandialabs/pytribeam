@@ -21,6 +21,7 @@ This module does not import AutoScript, so detached tests cover it.
 
 from __future__ import annotations
 
+import math
 from enum import Enum
 from typing import NamedTuple, Optional
 
@@ -33,6 +34,7 @@ __all__ = [
     "interval_slices",
     "split",
     "pattern_offset_um",
+    "wd_change_per_advance",
 ]
 
 # Relative tolerance for "interval is a whole multiple of the slice thickness".
@@ -234,3 +236,43 @@ def _thickness_check(*, slice_thickness_um: float) -> None:
             f"slice_thickness_um must be a positive number, but "
             f"{slice_thickness_um!r} was provided."
         )
+
+
+def wd_change_per_advance(
+    *,
+    pre_tilt_deg: float,
+    stage_tilt_deg: float,
+    rotation_side_sign: int,
+) -> float:
+    """Return k, the electron-beam WD change per unit advance of a FIB cut face.
+
+    The cut face is perpendicular to the sample top surface, and its normal
+    lies in the plane perpendicular to the tilt axis X (the trench runs along
+    X). The top-surface normal makes the signed angle
+    ``alpha = rotation_side_sign * pre_tilt_deg + stage_tilt_deg`` with +Z,
+    measured toward -Y, so ``k = |sin(alpha)|``.
+
+    ``rotation_side_sign`` is +1 for ``fsl_mill`` and -1 for ``fib_mill``,
+    the same sign the verified +Z stage move uses for Y.
+
+    k is never negative: the electron beam sees the cut face only from the
+    open trench side, so the face always recedes away from the beam and the
+    working distance grows. The user confirmed this sign on hardware
+    (2026-12-03). The derivation is on the guide page
+    ``dev/stage_update_design.md``. Units: degrees in, mm per mm out.
+    """
+
+    for name, value in (
+        ("pre_tilt_deg", pre_tilt_deg),
+        ("stage_tilt_deg", stage_tilt_deg),
+    ):
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ValueError(f"{name} must be a number, but {value!r} was provided.")
+    s = rotation_side_sign
+    if not isinstance(s, int) or isinstance(s, bool) or s not in (1, -1):
+        raise ValueError(
+            f"rotation_side_sign must be 1 (fsl_mill) or -1 (fib_mill), but "
+            f"{s!r} was provided."
+        )
+    alpha_rad = math.radians(s * pre_tilt_deg + stage_tilt_deg)
+    return abs(math.sin(alpha_rad))

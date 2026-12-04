@@ -13,13 +13,13 @@ The FIB-only minimum working example (`workflow_fib_ss.py`) folds into `workflow
 |---|---|---|---|---|---|
 | 0 | Notes, `AGENTS.md`, GUI double-call fix | done, committed (56a2817) | none (7-line deletion) | not run | not run |
 | 1 | Guide: YAML 1.3 spec, example file, sign conventions | done, committed (04abeaf) | example YAML parses (PyYAML); `mdbook build` not run | n/a | n/a |
-| 2 | `advance.py`: stage/beam split, pattern offset | done, not wired in (Block 6) | 60 detached in `tests/test_advance.py`; 4 of 4 mutations caught | n/a (pure) | n/a (pure) |
+| 2 | `advance.py`: stage/beam split, pattern offset, WD factor $k$ | done, not wired in (Blocks 4 and 6) | 78 detached in `tests/test_advance.py`; 8 of 8 mutations caught | n/a (pure) | n/a (pure) |
 | 3 | types + factory for YAML 1.3 | not started | | | |
 | 4 | `autofocus.py` registry and `sobel_bounded` | not started | | | |
 | 5 | Alignment control loop in `alignment.py`, h5 logging | not started | | | |
 | 6 | One loop in `workflow.py`; delete `workflow_fib_ss.py` | not started | | | |
 
-Test count in the sandbox: 84 pass (60 `test_advance.py`, plus `test_command_line.py` and `test__package_metadata.py`). The other 23 test files fail to collect here, because the sandbox has no `numpy` or AutoScript. The simulated tier has not run for Blocks 0 to 2.
+Test count in the sandbox: 102 pass (78 `test_advance.py`, plus `test_command_line.py` and `test__package_metadata.py`). The other 23 test files fail to collect here, because the sandbox has no `numpy` or AutoScript. The simulated tier has not run for Blocks 0 to 2.
 
 ## Results
 
@@ -66,6 +66,9 @@ Baseline claims carried from the code, not re-measured:
     *Corrections, in order:* the agent first estimated $|k| = \cos 38° = 0.788$ for an SEM at the FIB stage position. The user's first reply suggested the face is turned toward the e-beam, so the agent withdrew the estimate. The user then clarified that FIB-only runs often cannot turn the face. The draft model gives $|k| = 0.788$ again for that case ($\varphi = 36°$, `fsl_mill`, $T = 16°$), now as one row of a general formula.
 17. **A FIB step cannot enable autofocus.** Validation raises an error. FIB steps image and mill on the top surface, perpendicular to the ion beam, and its working distance does not change. This replaces the earlier warning and the alignment-plus-autofocus rule. (User, 2026-12-03.)
 
+18. **pytribeam computes $k = |\sin(s\,\varphi + T)|$ for electron-beam autofocus.** `wd_change_per_advance: null` (the default) means computed; a number overrides it. Ion-beam image steps and `ebeam_normal` steps must set a number. (User confirmed assumptions 1 to 3 and the sign, 2026-12-03.)
+    Sign: the e-beam autofocus WD increases over slices with fixed stage positions, as the cut face recedes from the beam (user, hardware). This holds for any visible face, because the beam sees the face from the open trench side.
+
 ## Open questions
 
 1. Should `never` mode reject EBSD, EDS, and laser steps, or only warn? Current plan: warn at pre-flight.
@@ -73,7 +76,7 @@ Baseline claims carried from the code, not re-measured:
    +Z handles it because the stage absorbs the advance. The correction must account for the pre-tilt, because EBSD images the face with the electron beam at another tilt (decision 15). The math must be derived, then verified on hardware.
    Starting point, **unverified**: at the EBSD setup ($\theta = 70°$), a face recession $B$ moves the face $B \sin 70° = 0.940\,B$ in the image plane and $B \cos 70° = 0.342\,B$ along the beam.
    The scan-box shift therefore starts from $0.940\,B$ along the tilt direction, before any tilt-correction foreshortening. The sign and the image axis still have to be derived.
-3. Review the draft cut-face derivation on the design page. Confirm assumptions 1 to 3 (ion column at 52° on the −Y side, trench along X, R differs only by 0° or 180°) and find the sign $\sigma$ (does the autofocus WD rise or fall over slices?).
+3. *(Resolved: decision 18.)* Still open: compare the computed $k$ with the slope of logged autofocus WD versus slice, once Block 5 logs it.
 4. *(Resolved: decision 15. Projection factor 1 holds when the ion beam is perpendicular to the top surface.)*
 5. The residual pattern-shift sign ($-\Delta y_\text{image}$) is unverified. It needs a deliberate known pattern shift on hardware.
 6. *(Resolved: decision 10.)*
@@ -123,3 +126,4 @@ How to stage this cleanup is still open. It needs its own discussion.
 - The user corrected the WD geometry: FIB steps keep a fixed WD on the top surface, and the WD changes only for e-beam images of the milled face ($k = 1.0$ face-on, $0.342$ for EBSD). Recorded as decision 16, with a table in the guide. This replaces the agent's 0.788 estimate.
 - The user clarified that FIB-only runs often cannot tilt the face toward the e-beam. Drafted the cut-face incidence derivation from the verified +Z stage move, and checked it numerically against the three reference-frame cases. Recorded as decision 16, with open question 3 asking for review.
 - Made autofocus on a FIB step a validation error (decision 17).
+- The user confirmed the cut-face assumptions and the sign ($k > 0$: the e-beam WD increases over slices). Added `advance.wd_change_per_advance` with 18 detached tests. Four mutations (rotation side ignored, cos for sin, tilt sign flipped, abs dropped) each failed 2 to 9 tests. The guide default is now `null`, which means computed (decision 18).
