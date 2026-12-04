@@ -11,7 +11,7 @@ pytestmark = pytest.mark.detached
 VENDOR_MARKERS = ("edax_hardware", "oxford_hardware", "bruker_hardware")
 GATE_ENV_VARS = (
     conftest.TEST_OEM_ENV_VAR,
-    conftest.RUN_HARDWARE_ENV_VAR,
+    "PYTRIBEAM_RUN_HARDWARE",
     "PYTRIBEAM_RUN_EDAX_IPAPI",
     conftest.BRUKER_TEST_ENV_VAR,
 )
@@ -19,10 +19,9 @@ GATE_ENV_VARS = (
 
 @pytest.fixture
 def env(monkeypatch):
-    """Start from no gate variables and no listed vendor hosts."""
+    """Start from no gate variables."""
     for name in GATE_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(conftest, "is_vendor_host", lambda gate: False)
 
     def set_env(**values):
         for name, value in values.items():
@@ -69,15 +68,11 @@ class TestVendorGate:
         enabled = {m for m in VENDOR_MARKERS if conftest.vendor_gate(gate(m))[0]}
         assert enabled == {marker}
 
-    def test_a_listed_host_needs_the_run_flag(self, env, monkeypatch):
-        monkeypatch.setattr(
-            conftest, "is_vendor_host", lambda g: g.marker == "oxford_hardware"
-        )
-
-        assert not conftest.vendor_gate(gate("oxford_hardware"))[0]
+    @pytest.mark.parametrize("marker", VENDOR_MARKERS)
+    def test_the_removed_run_flag_declares_nothing(self, env, marker):
+        """PYTRIBEAM_TEST_OEM is the one switch; the hostname plays no part."""
         env(PYTRIBEAM_RUN_HARDWARE="1")
-        assert conftest.vendor_gate(gate("oxford_hardware"))[0]
-        assert not conftest.vendor_gate(gate("edax_hardware"))[0]
+        assert not conftest.vendor_gate(gate(marker))[0]
 
     @pytest.mark.parametrize(
         "variables, marker",
@@ -140,16 +135,6 @@ class TestCoverageRunName:
     ):
         env(**variables)
         assert conftest.coverage_run_name(description) == expected
-
-    def test_a_listed_host_counts_only_with_the_run_flag(self, env, monkeypatch):
-        """The name follows the tests that ran, not the host lists alone."""
-        monkeypatch.setattr(
-            conftest, "is_vendor_host", lambda g: g.marker == "edax_hardware"
-        )
-        assert conftest.coverage_run_name("hardware_4.8.1") == "hardware_4.8.1"
-
-        env(PYTRIBEAM_RUN_HARDWARE="1")
-        assert conftest.coverage_run_name("hardware_4.8.1") == "hardware_edax_4.8.1"
 
     def test_an_unknown_oem_is_not_a_vendor(self, env):
         env(PYTRIBEAM_TEST_OEM="zeiss")

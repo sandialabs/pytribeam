@@ -62,9 +62,8 @@ carry none. The folder says which kind a test is:
 | `tests/bruker/integration` | ESPRIT (normally the simulator) | Skipped when `PYTRIBEAM_BRUKER_TEST_ENV=hardware`. |
 | `tests/bruker/hardware` | true hardware | May move the EDS detector; also needs `PYTRIBEAM_BRUKER_TEST_ENV=hardware` and `PYTRIBEAM_RUN_BRUKER_HARDWARE=1`. |
 
-`bruker_hardware` is enabled by `PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`,
-by `PYTRIBEAM_TEST_OEM=bruker`, or by `PYTRIBEAM_RUN_HARDWARE=1` on a host
-listed in `Constants`. A test that also needs the TriBeam (for example the
+`bruker_hardware` is enabled by `PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`
+or by `PYTRIBEAM_TEST_OEM=bruker`. A test that also needs the TriBeam (for example the
 adapter's detector motion under the chamber CCD) adds the `hardware` marker.
 The former `esprit` and `bruker_simulator` markers were folded into
 `bruker_hardware`.

@@ -20,9 +20,7 @@ skipped unless all of them are available here:
     chamber CCD.
 
 A vendor marker is enabled when ``PYTRIBEAM_TEST_OEM`` names that vendor
-(comma-separated for several, e.g. ``edax,bruker``), or when
-``PYTRIBEAM_RUN_HARDWARE=1`` on a host listed for that vendor in
-``Constants``. ``PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`` also declares
+(comma-separated for several, e.g. ``edax,bruker``). ``PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`` also declares
 Bruker, since it says which of the two is present. Tests then check their own
 settings (a scratch folder, motion opt-ins). Every variable is listed, with its
 default, in ``.env.example`` at the repository root.
@@ -195,7 +193,6 @@ def has_laser_hardware() -> bool:
     return ut.is_laser_available()
 
 
-RUN_HARDWARE_ENV_VAR = "PYTRIBEAM_RUN_HARDWARE"
 TEST_OEM_ENV_VAR = "PYTRIBEAM_TEST_OEM"
 EDAX_HOST_ENV_VAR = "PYTRIBEAM_EDAX_HOST"
 EDAX_PORT_ENV_VAR = "PYTRIBEAM_EDAX_PORT"
@@ -277,11 +274,6 @@ def edax_port() -> int:
     return int(os.environ.get(EDAX_PORT_ENV_VAR, "").strip() or EDAX_DEFAULT_PORT)
 
 
-def _env_flag_enabled(name: str) -> bool:
-    """Return True when an environment variable is an explicit truthy opt-in."""
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def declared_test_oems() -> FrozenSet[str]:
     """Return the vendors named in PYTRIBEAM_TEST_OEM (comma/space separated)."""
     raw = os.environ.get(TEST_OEM_ENV_VAR, "").strip().lower()
@@ -298,8 +290,6 @@ class VendorGate(NamedTuple):
 
     marker: str
     oem: str
-    #: Names of `Constants` host lists for this vendor.
-    host_lists: Tuple[str, ...]
     #: A vendor-specific declaration that also enables the marker.
     also_declared: Callable[[], bool]
     also_hint: str
@@ -309,43 +299,22 @@ VENDOR_GATES = (
     VendorGate(
         "edax_hardware",
         "edax",
-        ("microscope_with_edax_machines",),
         lambda: False,
         "",
     ),
     VendorGate(
         "oxford_hardware",
         "oxford",
-        ("microscope_with_oxford_machines",),
         lambda: False,
         "",
     ),
     VendorGate(
         "bruker_hardware",
         "bruker",
-        ("microscope_with_bruker_machines", "bruker_simulator_machines"),
         lambda: _bruker_test_env() in {"simulator", "hardware"},
         f"{BRUKER_TEST_ENV_VAR}=simulator|hardware",
     ),
 )
-
-
-def is_vendor_host(gate: VendorGate) -> bool:
-    """Return True if this hostname is listed for the vendor in Constants.
-
-    Constants needs AutoScript, so without it no host is recognised and the
-    vendor must be declared instead.
-    """
-    try:
-        import pytribeam.constants as cs
-    except ModuleNotFoundError:
-        return False
-    machines = [
-        machine
-        for name in gate.host_lists
-        for machine in getattr(cs.Constants, name, ())
-    ]
-    return _matches_machine_list(machines)
 
 
 def vendor_gate(gate: VendorGate) -> Tuple[bool, str]:
@@ -354,12 +323,9 @@ def vendor_gate(gate: VendorGate) -> Tuple[bool, str]:
         return True, f"{TEST_OEM_ENV_VAR} names {gate.oem}"
     if gate.also_declared():
         return True, f"declared by {gate.also_hint}"
-    if _env_flag_enabled(RUN_HARDWARE_ENV_VAR) and is_vendor_host(gate):
-        return True, f"{RUN_HARDWARE_ENV_VAR}=1 on a listed {gate.oem} host"
     return False, (
         f"requires {gate.oem} detector software/hardware; set "
-        f"{TEST_OEM_ENV_VAR}={gate.oem} (or {RUN_HARDWARE_ENV_VAR}=1 on a "
-        f"{gate.oem} host listed in Constants)"
+        f"{TEST_OEM_ENV_VAR}={gate.oem}"
     )
 
 

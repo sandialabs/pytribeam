@@ -19,7 +19,7 @@ microscope PC: AutoScript for the camera-saturation measurement, the collision
 check and the chamber CCD, and the IPAPI for everything else. They insert detectors,
 scan the beam, and write maps, so they have their own opt-in::
 
-    $env:PYTRIBEAM_TEST_OEM = "edax"   # or PYTRIBEAM_RUN_HARDWARE=1 on a listed EDAX host
+    $env:PYTRIBEAM_TEST_OEM = "edax"
     $env:PYTRIBEAM_EDAX_ALLOW_MAPPING = "1"
     $env:PYTRIBEAM_EDAX_MAP_FOLDER = "D:\\EDAX Data\\pytribeam_hardware_test"
     python -m pytest tests/edax/hardware/test_edax_collection_hardware.py -v

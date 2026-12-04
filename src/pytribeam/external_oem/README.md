@@ -314,7 +314,7 @@ carries every marker for what it needs and is skipped unless all are available:
 | `simulated` | an offline/simulated microscope | hostname in `Constants.offline_machines` |
 | `hardware` | a physical TriBeam | hostname in `Constants.microscope_machines` |
 | `laser_hardware` | TriBeam + TFS laser / LaserControl | `hardware`, and the Laser API imports |
-| `edax_hardware` | live EDAX IPAPI | `PYTRIBEAM_TEST_OEM` names `edax`, or `PYTRIBEAM_RUN_HARDWARE=1` on a listed EDAX host |
+| `edax_hardware` | live EDAX IPAPI | `PYTRIBEAM_TEST_OEM` names `edax` |
 | `oxford_hardware` | live Oxford AZtec | same, for `oxford` |
 | `bruker_hardware` | live Bruker ESPRIT (hardware or simulator) | same, for `bruker` |
 

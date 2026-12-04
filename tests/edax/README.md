@@ -74,10 +74,8 @@ carry `hardware`, because they need the TriBeam.
 | `PYTRIBEAM_EDAX_PAUSE_S` | optional | -- | Per-command settling pause. Defaults to `0.2`, the production value. |
 | `PYTRIBEAM_EDAX_MAP_SIZE_UM` / `_STEP_UM` | -- | optional | Test scan size and step. Default 5 and 0.5. |
 
-\* Or `PYTRIBEAM_RUN_HARDWARE=1` on a PC listed in
-`Constants.microscope_with_edax_machines`. The former
-`PYTRIBEAM_RUN_EDAX_IPAPI=1` no longer declares EDAX; use
-`PYTRIBEAM_TEST_OEM=edax`.
+\* The former `PYTRIBEAM_RUN_EDAX_IPAPI=1` and `PYTRIBEAM_RUN_HARDWARE=1` no
+longer declare EDAX; use `PYTRIBEAM_TEST_OEM=edax`.
 
 The collection tests also require a PC listed in `Constants.microscope_machines`
 (the `hardware` marker) with AutoScript importable. Native EDAX never uses
