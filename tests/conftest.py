@@ -363,6 +363,33 @@ def vendor_gate(gate: VendorGate) -> Tuple[bool, str]:
     )
 
 
+def enabled_test_oems() -> Tuple[str, ...]:
+    """Return the vendors whose hardware tests are enabled here, in a fixed order.
+
+    The same gates `pytest_collection_modifyitems` applies, so this names
+    exactly the vendors whose `*_hardware` tests run.
+    """
+    return tuple(gate.oem for gate in VENDOR_GATES if vendor_gate(gate)[0])
+
+
+def coverage_run_name(test_description: str) -> str:
+    """Name a coverage run after the machine and the vendors it tested.
+
+    `test_description` is `pytribeam.utilities.get_test_description()`, such as
+    ``laser_hardware_4.8.1``. The enabled vendors go before the AutoScript
+    version: ``laser_hardware_edax_4.8.1``. With no vendor enabled it is
+    unchanged. Runs from different vendor systems then keep separate coverage
+    folders when combined (`scripts/local_ci.py`).
+    """
+    vendors = enabled_test_oems()
+    if not vendors:
+        return test_description
+    machine, sep, version = test_description.rpartition("_")
+    if not sep:
+        return "_".join((test_description, *vendors))
+    return "_".join((machine, *vendors, version))
+
+
 def marker_gates() -> Dict[str, Tuple[bool, str]]:
     """Return, for every capability marker, whether it can run and why not."""
     try:

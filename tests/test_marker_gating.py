@@ -99,6 +99,67 @@ class TestVendorGate:
         assert "PYTRIBEAM_TEST_OEM=edax" in reason
 
 
+class TestCoverageRunName:
+    """Coverage folders name the vendors tested, so combining the reports
+    from the EDAX, Oxford and Bruker systems never overwrites one."""
+
+    def test_no_vendor_leaves_the_name_unchanged(self, env):
+        assert conftest.enabled_test_oems() == ()
+        assert conftest.coverage_run_name("laser_hardware_4.8.1") == (
+            "laser_hardware_4.8.1"
+        )
+
+    @pytest.mark.parametrize(
+        "variables, description, expected",
+        [
+            (
+                {"PYTRIBEAM_TEST_OEM": "edax"},
+                "laser_hardware_4.8.1",
+                "laser_hardware_edax_4.8.1",
+            ),
+            (
+                {"PYTRIBEAM_TEST_OEM": "oxford"},
+                "laser_hardware_4.8.1",
+                "laser_hardware_oxford_4.8.1",
+            ),
+            (
+                {"PYTRIBEAM_BRUKER_TEST_ENV": "simulator"},
+                "simulated_4.8.1",
+                "simulated_bruker_4.8.1",
+            ),
+            # Fixed order, whatever order they are declared in.
+            (
+                {"PYTRIBEAM_TEST_OEM": "bruker, edax"},
+                "hardware_4.8.1",
+                "hardware_edax_bruker_4.8.1",
+            ),
+        ],
+    )
+    def test_enabled_vendors_go_before_the_version(
+        self, env, variables, description, expected
+    ):
+        env(**variables)
+        assert conftest.coverage_run_name(description) == expected
+
+    def test_a_listed_host_counts_only_with_the_run_flag(self, env, monkeypatch):
+        """The name follows the tests that ran, not the host lists alone."""
+        monkeypatch.setattr(
+            conftest, "is_vendor_host", lambda g: g.marker == "edax_hardware"
+        )
+        assert conftest.coverage_run_name("hardware_4.8.1") == "hardware_4.8.1"
+
+        env(PYTRIBEAM_RUN_HARDWARE="1")
+        assert conftest.coverage_run_name("hardware_4.8.1") == "hardware_edax_4.8.1"
+
+    def test_an_unknown_oem_is_not_a_vendor(self, env):
+        env(PYTRIBEAM_TEST_OEM="zeiss")
+        assert conftest.coverage_run_name("hardware_4.8.1") == "hardware_4.8.1"
+
+    def test_a_description_without_a_version(self, env):
+        env(PYTRIBEAM_TEST_OEM="edax")
+        assert conftest.coverage_run_name("hardware") == "hardware_edax"
+
+
 class TestEdaxConnectionDefaults:
     @pytest.fixture
     def clean(self, monkeypatch):

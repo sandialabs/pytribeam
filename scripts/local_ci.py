@@ -351,13 +351,24 @@ def ensure_dirs() -> None:
     COVERAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 
+#: Names the coverage run as pytest sees it: tests/conftest.py loads the
+#: repository .env, then adds the vendors whose hardware tests are enabled
+#: (e.g. laser_hardware_edax_4.8.1), so runs from different vendor systems
+#: combine without overwriting each other.
+_RUN_NAME_SCRIPT = (
+    "import sys; sys.path.insert(0, 'tests'); import conftest; "
+    "from pytribeam.utilities import get_test_description; "
+    "print(conftest.coverage_run_name(get_test_description()))"
+)
+
+
 def get_test_description() -> str:
-    result = run_capture(
-        [
-            sys.executable,
-            "-c",
-            "from pytribeam.utilities import get_test_description; print(get_test_description())",
-        ]
+    result = subprocess.run(
+        [sys.executable, "-c", _RUN_NAME_SCRIPT],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=REPO_ROOT,
     )
     desc = result.stdout.strip()
     if not desc:
