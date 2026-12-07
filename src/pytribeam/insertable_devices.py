@@ -258,10 +258,10 @@ def detectors_will_collide(
             for detector in detector_combo:
                 if detector == detector_to_insert:
                     continue
-                if detector == tbt.DetectorType.EDS:
+                if detector == tbt.DetectorType.EDS and external is not None:
                     if external.EDS_CameraStatus() != device_retracted:
                         return True
-                elif detector == tbt.DetectorType.EBSD:
+                elif detector == tbt.DetectorType.EBSD and external is not None:
                     if external.EBSD_CameraStatus() != device_retracted:
                         return True
                 else:
