@@ -250,7 +250,8 @@ def detectors_will_collide(
 
     ## Returns
 
-    - `bool`: True if a collision may occur, False otherwise.
+    - `bool`: True if a collision may occur, False otherwise. Without the Laser
+      API, EBSD/EDS are assumed retracted, with a warning (temporary).
     """
     device_retracted = tbt.RetractableDeviceState.RETRACTED.value
     for detector_combo in Constants.detector_collisions:
@@ -258,10 +259,23 @@ def detectors_will_collide(
             for detector in detector_combo:
                 if detector == detector_to_insert:
                     continue
-                if detector == tbt.DetectorType.EDS and external is not None:
+                # TEMPORARY: without the Laser API the EBSD/EDS state cannot be
+                # read, so it is assumed retracted (or absent). Replace with the
+                # external state sources from external_oem_support.
+                if (
+                    detector in (tbt.DetectorType.EDS, tbt.DetectorType.EBSD)
+                    and external is None
+                ):
+                    warnings.warn(
+                        f"Laser API unavailable: cannot read the {detector.value} "
+                        f"state; assuming it is retracted before inserting "
+                        f"{detector_to_insert.value}."
+                    )
+                    continue
+                if detector == tbt.DetectorType.EDS:
                     if external.EDS_CameraStatus() != device_retracted:
                         return True
-                elif detector == tbt.DetectorType.EBSD and external is not None:
+                elif detector == tbt.DetectorType.EBSD:
                     if external.EBSD_CameraStatus() != device_retracted:
                         return True
                 else:
