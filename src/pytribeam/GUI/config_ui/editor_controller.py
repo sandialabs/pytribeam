@@ -306,9 +306,10 @@ class EditorController:
             return False, "No pipeline loaded"
 
         # Get general settings for validation context, making sure they are valid
-        result = self.validator.validate_general(
-            self.pipeline.general.get_all_params(flat=False)
-        )
+        # Validate the dictionary that is saved and that Full validation uses.
+        # It drops keys the version's lookup table does not know, such as a
+        # stale `stage_update_interval_um: null` read from a file.
+        result = self.validator.validate_general(self.pipeline.to_dict()["general"])
         if not result.success:
             return False, "General configuration is invalid"
         general = result.settings
@@ -318,7 +319,7 @@ class EditorController:
         if step is None:
             return False, f"Step at index {index} not found"
 
-        step_db = step.get_all_params(flat=False)
+        step_db = self.pipeline.to_dict()["steps"][step.name]
         result = self.validator.validate_step(microscope, step.name, step_db, general)
         success = result.success
         message = (
@@ -334,9 +335,10 @@ class EditorController:
         Returns:
             Tuple of (is_valid, message)
         """
-        result = self.validator.validate_general(
-            self.pipeline.general.get_all_params(flat=False)
-        )
+        # Validate the dictionary that is saved and that Full validation uses.
+        # It drops keys the version's lookup table does not know, such as a
+        # stale `stage_update_interval_um: null` read from a file.
+        result = self.validator.validate_general(self.pipeline.to_dict()["general"])
         success = result.success
         message = (
             "General configuration is valid."

@@ -495,6 +495,45 @@ class TestValidation:
         controller_with_pipeline.validate_general()
         assert "ok" in received
 
+    def test_single_validation_sees_what_full_validation_sees(
+        self, controller_with_pipeline, monkeypatch
+    ):
+        """A key a file carries but the lookup table lacks must not reach the parsers.
+
+        A loaded `stage_update_interval_um: null` reads back as "". Full
+        validation uses `to_dict`, which drops it. General and step validation
+        must use the same dictionary, or General fails where Full passes.
+        """
+        from pytribeam.GUI.config_ui.validator import ValidationResult
+
+        seen = {}
+
+        def general(d):
+            seen["general"] = d
+            return ValidationResult(success=True, step_name="general", settings={})
+
+        def step(m, name, db, general_settings):
+            seen["step"] = db
+            return ValidationResult(success=True, step_name=name)
+
+        monkeypatch.setattr(
+            controller_with_pipeline.validator, "validate_general", general
+        )
+        monkeypatch.setattr(controller_with_pipeline.validator, "validate_step", step)
+        controller_with_pipeline.add_step("image")
+        pipeline = controller_with_pipeline.pipeline
+        pipeline.general.set_param("stage_update_interval_um", "")
+        pipeline.steps[0].set_param("not_in_lookup", "x")
+
+        controller_with_pipeline.validate_general()
+        controller_with_pipeline.validate_step(1, notify=False)
+
+        full = pipeline.to_dict()
+        assert "stage_update_interval_um" not in seen["general"]
+        assert seen["general"] == full["general"]
+        assert "not_in_lookup" not in seen["step"]
+        assert seen["step"] == full["steps"][pipeline.steps[0].name]
+
     @pytest.mark.parametrize("notify", [True, False])
     def test_validate_step_callback_respects_notify(
         self, controller_with_pipeline, monkeypatch, notify

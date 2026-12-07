@@ -1,7 +1,8 @@
 import pytest
 from copy import deepcopy
 
-from pytribeam.GUI.config_ui.lookup import LUT, LUTField, VersionedLUT
+from pytribeam import alignment, autofocus
+from pytribeam.GUI.config_ui.lookup import LUT, LUTField, VersionedLUT, get_lut
 
 
 # ----------------------------------------------------------------------
@@ -255,3 +256,159 @@ class TestVersionedLUT:
 
         # Entire structure should disappear
         assert filtered.entries == {}
+
+
+# ----------------------------------------------------------------------
+# Version 1.3 keys (stage update, cut-face tracking, alignment, autofocus)
+# ----------------------------------------------------------------------
+def _keys(step_type, version):
+    flat = get_lut(step_type, version)
+    flat.flatten()
+    return set(flat.keys())
+
+
+class TestVersion13Keys:
+    def test_general_menus(self):
+        flat = get_lut("general", 1.3)
+        flat.flatten()
+        assert flat["sectioning_axis"].widget_kwargs["options"] == ["Z", "Y+", "Y-"]
+        assert "state" not in flat["sectioning_axis"].widget_kwargs
+        # `interval` is rejected by validation, so the menu must not offer it.
+        assert flat["stage_update_mode"].widget_kwargs["options"] == [
+            "every_slice",
+            "never",
+        ]
+        assert flat["stage_update_mode"].default == "every_slice"
+        assert "stage_update_interval_um" not in flat.keys()
+
+    def test_general_key_absent_before_1_3(self):
+        assert "stage_update_mode" not in _keys("general", 1.2)
+
+    @pytest.mark.parametrize("step_type", ["image", "fib", "ebsd", "eds", "laser"])
+    def test_no_step_general_hooks_before_1_3(self, step_type):
+        hooks = [
+            k
+            for k in _keys(step_type, 1.2)
+            if k.startswith(
+                (
+                    "step_general/alignment",
+                    "step_general/autofocus",
+                    "step_general/track_cut_face",
+                )
+            )
+        ]
+        assert hooks == []
+        assert not any(
+            k.endswith("pattern/advance/axis") for k in _keys(step_type, 1.2)
+        )
+
+    @pytest.mark.parametrize("step_type", ["image", "ebsd", "eds"])
+    def test_electron_beam_step_blocks(self, step_type):
+        keys = _keys(step_type, 1.3)
+        assert "step_general/track_cut_face" in keys
+        assert "step_general/autofocus/save_frames" in keys
+        # pattern shift moves a FIB pattern, so only fib steps keep those keys.
+        assert "step_general/alignment/use_pattern_shift" not in keys
+        assert "step_general/alignment/max_residual_for_pattern_shift_um" not in keys
+
+    def test_alignment_keys_equal_parser_keys(self):
+        parser_keys = set(alignment._ALIGNMENT_KEYS)
+        gui_fib = {
+            k.split("/", 2)[2]
+            for k in _keys("fib", 1.3)
+            if k.startswith("step_general/alignment/")
+        }
+        assert gui_fib == parser_keys
+        gui_image = {
+            k.split("/", 2)[2]
+            for k in _keys("image", 1.3)
+            if k.startswith("step_general/alignment/")
+        }
+        assert gui_image == parser_keys - {
+            "use_pattern_shift",
+            "max_residual_for_pattern_shift_um",
+        }
+
+    def test_autofocus_keys_equal_parser_keys(self):
+        gui = {
+            k.split("/", 2)[2]
+            for k in _keys("image", 1.3)
+            if k.startswith("step_general/autofocus/")
+        }
+        assert gui == {"enabled", "method"} | set(
+            autofocus.SobelBoundedSettings._fields
+        )
+
+    def test_autofocus_menus_equal_enums(self):
+        flat = get_lut("image", 1.3)
+        flat.flatten()
+        base = "step_general/autofocus/"
+        assert flat[base + "method"].widget_kwargs["options"] == ["sobel_bounded"]
+        assert flat[base + "wd_guess"].widget_kwargs["options"] == [
+            "",
+            "nominal_plus_advance",
+            "previous_plus_advance",
+        ]
+        assert flat[base + "resolution_width_px"].widget_kwargs["options"] == [
+            "",
+            "768",
+            "1536",
+            "3072",
+            "6144",
+        ]
+
+    def test_steps_without_hooks(self):
+        for step_type in ("laser", "custom"):
+            assert not any(
+                k.startswith("step_general/a") for k in _keys(step_type, 1.3)
+            )
+            assert "step_general/track_cut_face" not in _keys(step_type, 1.3)
+
+    def test_fib_has_alignment_but_no_autofocus_or_tracking(self):
+        keys = _keys("fib", 1.3)
+        assert "step_general/alignment/use_pattern_shift" in keys
+        assert not any(k.startswith("step_general/autofocus") for k in keys)
+        assert "step_general/track_cut_face" not in keys
+
+    def test_fib_pattern_advance(self):
+        flat = get_lut("fib", 1.3)
+        flat.flatten()
+        assert flat["mill/pattern/advance/axis"].widget_kwargs["options"] == [
+            "",
+            "x",
+            "y",
+        ]
+        assert flat["mill/pattern/advance/sign"].widget_kwargs["options"] == [
+            "",
+            "1",
+            "-1",
+        ]
+
+    def test_ebsd_scan_box_listed_once(self):
+        flat = get_lut("ebsd", 1.3)
+        flat.flatten()
+        assert list(flat.keys()).count("edax_settings/scan_box/y_start_um") == 1
+
+    def test_checkbox_defaults_equal_parser_defaults(self):
+        """A fresh step must run as it does with the key absent."""
+        flat = get_lut("fib", 1.3)
+        flat.flatten()
+        base = "step_general/alignment/"
+        assert flat[base + "enabled"].default is False
+        assert flat[base + "use_beam_shift"].default is True
+        assert flat[base + "use_pattern_shift"].default is True
+        assert flat[base + "save_debug_images"].default is True
+        flat = get_lut("ebsd", 1.3)
+        flat.flatten()
+        assert flat["step_general/track_cut_face"].default is True
+        assert flat["step_general/track_cut_face"].widget.__name__ == "Checkbutton"
+        assert flat["step_general/autofocus/enabled"].default is False
+        assert flat["step_general/autofocus/save_frames"].default is False
+        assert flat["step_general/autofocus/method"].default == "sobel_bounded"
+
+    def test_defaults_left_empty_write_null(self):
+        flat = get_lut("ebsd", 1.3)
+        flat.flatten()
+        base = "step_general/autofocus/"
+        for key in ("wd_guess", "search_range_mm", "resolution_width_px", "hfw_mm"):
+            assert flat[base + key].default == "", key

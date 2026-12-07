@@ -61,3 +61,15 @@ The step editor contains several different types of inputs, including:
 - **button selection**: User may select from a list of specifically enumerated values. Examples include **Beam Type** or **Detector Type** for an imaging type step. Some of these may have no filled value, even after using the Microscope utilities described above, and require the user to select the value. For example, the [**Rotation Side**](../../reference_frame/#rotation-side) parameter under Stage settings must be selected by the user.
 
 - **radio buttons**: On/Off selection variables for boolean variables. Examples include **Use Dynamic Focus** and **Use Tilt Correction** in an imaging type step.
+
+- **Version 1.3 true/false keys** (**Track Cut Face**, **Use Beam Shift**, **Save Frames**) are radio buttons too. Each starts at the documented default of its key. The configurator always writes the key, so unchecking **Track Cut Face** writes `false`.
+
+### Version 1.3 entries
+
+The configurator shows these entries when the **Version** menu is set to `1.3`. Each one is explained on the page named in brackets. The configurator shows every entry and does not check combinations. The **Validate** menu reports a wrong combination.
+
+- **General: Sectioning Axis** (`Z`, `Y+`, `Y-`) and **Stage Update Mode** (`every_slice`, `never`) [[General Experiment Settings](../../config_file/general/index.html)]. The `interval` mode is not offered, because validation rejects it.
+- **Step general: Track Cut Face** for image, EBSD, and EDS steps [[track_cut_face](../../config_file/steps/general/index.html#track_cut_face)]. It starts checked, which is the default for an electron-beam step. Uncheck it on a step that images with the ion beam, because only an electron-beam step accepts `true`.
+- **Step general: Alignment** for image, FIB, EBSD, and EDS steps [[alignment](../../config_file/steps/general/index.html#alignment)]. **Reference Image**, **Reference Patch**, and **Debug Folder** open a file browser. **Use Pattern Shift** and **Max Residual for Pattern Shift** appear on FIB steps only.
+- **Step general: Autofocus** for image, EBSD, and EDS steps [[autofocus](../../config_file/steps/general/index.html#autofocus)]. **Method** starts at `sobel_bounded`, the only method, and is required when **Enabled** is checked. Number and menu entries left empty take the method's default.
+- **FIB step, Mill, Pattern: Advance Axis and Advance Sign** [[fib](../../config_file/steps/fib/index.html)]. Both are required when **Stage Update Mode** is `never`, and a selected-area pattern cannot advance.

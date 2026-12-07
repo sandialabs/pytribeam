@@ -1,6 +1,8 @@
 import pytest
 from pathlib import Path
 
+from pytribeam import advance, alignment, autofocus
+
 from pytribeam.GUI.config_ui.pipeline_model import (
     StepConfig,
     PipelineConfig,
@@ -171,3 +173,81 @@ class TestVersionMigration:
         p.set_version(2.0)
         assert p.version == 2.0
         assert all(s.version == 2.0 for s in p.steps)
+
+
+# ----------------------------------------------------------------------
+# Version 1.3 keys written by the configurator reach the parsers intact
+# ----------------------------------------------------------------------
+class TestVersion13RoundTrip:
+    @pytest.fixture
+    def steps(self):
+        pipeline = PipelineConfig.create_new(version=1.3)
+        for step_type in ("image", "fib", "ebsd", "eds"):
+            pipeline.add_step(step_type)
+        return pipeline
+
+    def test_new_steps_write_the_parser_defaults(self, steps):
+        out = steps.to_dict()
+        assert out["general"]["stage_update_mode"] == "every_slice"
+        for name in ("image_1", "ebsd_1", "eds_1"):
+            general = out["steps"][name]["step_general"]
+            assert general["track_cut_face"] is True
+            assert general["autofocus"]["enabled"] is False
+            assert general["autofocus"]["method"] == "sobel_bounded"
+            assert general["autofocus"]["save_frames"] is False
+            assert general["alignment"]["enabled"] is False
+            assert general["alignment"]["use_beam_shift"] is True
+            assert general["alignment"]["max_iterations"] is None
+        fib_alignment = out["steps"]["fib_1"]["step_general"]["alignment"]
+        assert fib_alignment["use_pattern_shift"] is True
+        assert out["steps"]["fib_1"]["mill"]["pattern"]["advance"] == {
+            "axis": None,
+            "sign": None,
+        }
+
+    def test_defaults_parse_as_disabled(self, steps):
+        for name, step in steps.to_dict()["steps"].items():
+            general = step["step_general"]
+            alignment_set = alignment.settings_parse(
+                settings=general["alignment"],
+                exp_dir=Path("."),
+                step_name=name,
+                step_is_fib=name.startswith("fib"),
+            )
+            assert alignment_set.enabled is False
+            if "autofocus" in general:
+                assert (
+                    autofocus.settings_parse(
+                        settings=general["autofocus"], step_name=name
+                    ).enabled
+                    is False
+                )
+
+    def test_set_values_parse_to_typed_values(self, steps):
+        image = steps.steps[0]
+        image.set_param("step_general/track_cut_face", False)
+        image.set_param("step_general/autofocus/enabled", True)
+        image.set_param("step_general/autofocus/resolution_width_px", "1536")
+        image.set_param("step_general/autofocus/save_frames", True)
+        fib = steps.steps[1]
+        fib.set_param("mill/pattern/advance/axis", "y")
+        fib.set_param("mill/pattern/advance/sign", "-1")
+        out = steps.to_dict()["steps"]
+
+        general = out["image_1"]["step_general"]
+        assert general["track_cut_face"] is False
+        parsed = autofocus.settings_parse(
+            settings=general["autofocus"], step_name="image_1"
+        )
+        assert parsed.params.resolution_width_px == 1536
+        assert parsed.params.save_frames is True
+
+        advance_set = advance.pattern_advance_parse(
+            settings=out["fib_1"]["mill"]["pattern"]["advance"],
+            mode=advance.StageUpdateMode.NEVER,
+            pattern_is_box=True,
+            step_name="fib_1",
+        )
+        assert advance_set == advance.PatternAdvance(
+            axis=advance.PatternAxis.Y, sign=-1
+        )

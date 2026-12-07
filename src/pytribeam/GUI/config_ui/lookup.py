@@ -3,6 +3,8 @@ from copy import deepcopy
 import tkinter as tk
 import pytribeam.GUI.CustomTkinterWidgets as ctk
 
+from pytribeam import advance
+from pytribeam import autofocus
 from pytribeam import types as tbt
 from pytribeam import utilities as ut
 
@@ -27,6 +29,27 @@ rotation_sides = [i.value for i in tbt.RotationSide]
 ebsd_grid_types = [
     i.name for i in tbt.EBSDGridType
 ]  # Use names for better readability, requires tbt.EBSDGridType[selection] instead of tbt.EBSDGridType(selection)
+
+# Version 1.3 menus. An empty choice means "key not set", so the parser applies
+# its default. `stage_update_mode` leaves out `interval`, which validation rejects.
+stage_update_modes = [
+    m.value
+    for m in advance.StageUpdateMode
+    if m is not advance.StageUpdateMode.INTERVAL
+]
+sectioning_axes = [
+    a.value
+    for a in (
+        advance.SectioningAxis.Z,
+        advance.SectioningAxis.Y_POS,
+        advance.SectioningAxis.Y_NEG,
+    )
+]
+autofocus_methods = [m.value for m in autofocus.AutofocusMethod]
+autofocus_wd_guesses = [""] + [g.value for g in autofocus.WDGuess]
+autofocus_resolution_widths = [""] + [str(w) for w in autofocus.RESOLUTION_WIDTHS_PX]
+pattern_advance_axes = [""] + [a.value for a in advance.PatternAxis]
+pattern_advance_signs = ["", "1", "-1"]
 
 # Options need empty values
 beam_types.append("")
@@ -354,7 +377,8 @@ pre_tilt_deg = LUTField(
     "",
     ctk.Entry,
     {"dtype": float},
-    "The angle to pre-tilt sample holder used. This angle impacts how stage movements are determined.",
+    "The glancing angle between the sample top surface and the stage plate, in degrees. "
+    "It sets the Y part of the Z move and the face angle. Use 0.0 for sectioning axis Y+ or Y-.",
     float,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
@@ -362,8 +386,10 @@ sectioning_axis = LUTField(
     "Sectioning Axis",
     "Z",
     ctk.MenuButton,
-    {"options": ["X", "Y", "Z"], "dtype": str, "state": "disabled"},
-    "The axis that the laser will cut along. Can be X, Y, or Z.",
+    {"options": sectioning_axes, "dtype": str},
+    "The direction the cut face recedes. Z: laser-style sectioning along the top-surface normal "
+    "(the stage Z move brings the face back). Y+ or Y-: sectioning along stage +Y or -Y, "
+    "which needs pre_tilt_deg 0.0.",
     str,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
@@ -448,11 +474,23 @@ step_count = LUTField(
     int,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
+stage_update_mode = LUTField(
+    "Stage Update Mode",
+    "every_slice",
+    ctk.MenuButton,
+    {"options": stage_update_modes, "dtype": str},
+    "every_slice: the stage takes up the whole advance each slice. "
+    "never: the stage stays put, the FIB pattern advances, and image, EBSD and EDS steps "
+    "follow the cut face with track_cut_face. Each fib step then needs a pattern advance.",
+    str,
+    tbt.Limit(min=1.3, max=max(VERSIONS)),
+)
 general_lut = LUT("general")
 general_lut.add_entry("slice_thickness_um", deepcopy(slice_thickness_um))
 general_lut.add_entry("max_slice_num", deepcopy(max_slice_num))
 general_lut.add_entry("pre_tilt_deg", deepcopy(pre_tilt_deg))
 general_lut.add_entry("sectioning_axis", deepcopy(sectioning_axis))
+general_lut.add_entry("stage_update_mode", deepcopy(stage_update_mode))
 general_lut.add_entry(
     "stage_translational_tol_um", deepcopy(stage_translational_tol_um)
 )
@@ -569,7 +607,7 @@ frequency = LUTField(
     int,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
-common_lut = LUT("stage")
+common_lut = LUT("step_general")
 common_lut.add_entry("step_name", step_name)
 common_lut.add_entry("step_number", step_number)
 common_lut.add_entry("step_type", step_type)
@@ -1112,7 +1150,6 @@ edax_scan_box_lut.add_entry("y_size_um", edax_y_size_um)
 edax_scan_box_lut.add_entry("step_size_um", edax_step_size_um)
 edax_params_lut = LUT("edax_settings")
 edax_params_lut.add_entry("scan_box", edax_scan_box_lut)
-edax_params_lut.add_entry("scan_box", edax_scan_box_lut)
 edax_params_lut.add_entry("grid_type", edax_grid_type)
 edax_params_lut.add_entry("save_patterns", edax_save_patterns)
 ebsd_lut = LUT("ebsd")
@@ -1501,6 +1538,291 @@ custom_lut["step_general"]["step_name"] = LUTField(
     str,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
+
+
+### Version 1.3 step_general blocks: track_cut_face, alignment, autofocus ###
+_V13 = tbt.Limit(min=1.3, max=max(VERSIONS))
+
+
+def _checkbox(label: str, default: bool, help_text: str) -> LUTField:
+    """A true/false key. The default equals the parser's, so a fresh step is unchanged."""
+    return LUTField(
+        label,
+        default,
+        ctk.Checkbutton,
+        {"offvalue": False, "onvalue": True, "bd": 0, "dtype": bool},
+        help_text,
+        bool,
+        _V13,
+    )
+
+
+def _optional_entry(label: str, help_text: str, dtype: type) -> LUTField:
+    return LUTField(label, "", ctk.Entry, {"dtype": dtype}, help_text, dtype, _V13)
+
+
+def _optional_menu(label: str, help_text: str, options, dtype: type) -> LUTField:
+    return LUTField(
+        label,
+        "",
+        ctk.MenuButton,
+        {"options": options, "dtype": str},
+        help_text,
+        dtype,
+        _V13,
+    )
+
+
+track_cut_face = _checkbox(
+    "Track Cut Face",
+    True,
+    "Follow the receding cut face when the stage does not take up the advance "
+    "(stage update mode never): the working distance changes by +slice * cos(alpha) per slice, "
+    "and the EDAX scan box y_start by -slice * tan(alpha). On by default. Uncheck it on a step "
+    "that images with the ion beam, because only an electron-beam step can track the cut face.",
+)
+
+alignment_lut = LUT("alignment")
+alignment_lut.add_entry(
+    "enabled",
+    LUTField(
+        "Enabled",
+        False,
+        ctk.Checkbutton,
+        {"offvalue": False, "onvalue": True, "bd": 0, "dtype": bool},
+        "Hold the field of view with template matching before the step's operation.",
+        bool,
+        _V13,
+    ),
+)
+alignment_lut.add_entry(
+    "reference_image_path",
+    LUTField(
+        "Reference Image",
+        "",
+        ctk.PathEntry,
+        {"dtype": str, "directory": False, "operation": "open"},
+        "The full reference image the step's alignment images are matched against. Required when enabled.",
+        str,
+        _V13,
+    ),
+)
+alignment_lut.add_entry(
+    "reference_patch_path",
+    LUTField(
+        "Reference Patch",
+        "",
+        ctk.PathEntry,
+        {"dtype": str, "directory": False, "operation": "open"},
+        "The patch cut from the reference image that is searched for in each new image. Required when enabled.",
+        str,
+        _V13,
+    ),
+)
+alignment_lut.add_entry(
+    "match_threshold",
+    _optional_entry(
+        "Match Threshold",
+        "The lowest template-match score (0 to 1) accepted. Empty: the default (0.85).",
+        float,
+    ),
+)
+alignment_lut.add_entry(
+    "max_pixel_shift",
+    _optional_entry(
+        "Converged Below (px)",
+        "The residual, in pixels of the alignment image, at which alignment counts as converged. Empty: the default (2.0).",
+        float,
+    ),
+)
+alignment_lut.add_entry(
+    "max_iterations",
+    _optional_entry(
+        "Max Iterations",
+        "The most image-match-shift rounds per slice. Empty: the default (3).",
+        int,
+    ),
+)
+alignment_lut.add_entry(
+    "max_beam_shift_um",
+    _optional_entry(
+        "Max Beam Shift (um)",
+        "The largest total beam shift allowed. Empty: the physical limit of the beam shift.",
+        float,
+    ),
+)
+alignment_lut.add_entry(
+    "max_residual_for_pattern_shift_um",
+    _optional_entry(
+        "Max Residual for Pattern Shift (um)",
+        "The largest final residual, in um, that a fib step may apply as a pattern shift. Empty: no limit.",
+        float,
+    ),
+)
+alignment_lut.add_entry(
+    "use_beam_shift",
+    _checkbox(
+        "Use Beam Shift",
+        True,
+        "Correct the measured shift with the beam shift.",
+    ),
+)
+alignment_lut.add_entry(
+    "use_pattern_shift",
+    _checkbox(
+        "Use Pattern Shift",
+        True,
+        "Move the FIB pattern by the residual shift. Fib steps only.",
+    ),
+)
+alignment_lut.add_entry(
+    "save_debug_images",
+    _checkbox(
+        "Save Debug Images",
+        True,
+        "Save the match images and heatmaps of each iteration.",
+    ),
+)
+alignment_lut.add_entry(
+    "debug_dir",
+    LUTField(
+        "Debug Folder",
+        "",
+        ctk.PathEntry,
+        {"dtype": str, "directory": True},
+        "Where the debug images go. Empty: <exp_dir>/alignment_debug/<step name>.",
+        str,
+        _V13,
+    ),
+)
+
+autofocus_lut = LUT("autofocus")
+autofocus_lut.add_entry(
+    "enabled",
+    LUTField(
+        "Enabled",
+        False,
+        ctk.Checkbutton,
+        {"offvalue": False, "onvalue": True, "bd": 0, "dtype": bool},
+        "Focus before the step's operation, starting from the predicted working distance.",
+        bool,
+        _V13,
+    ),
+)
+autofocus_lut.add_entry(
+    "method",
+    LUTField(
+        "Method",
+        autofocus_methods[0],
+        ctk.MenuButton,
+        {"options": autofocus_methods, "dtype": str},
+        "The autofocus routine. The only one today is sobel_bounded. Required when enabled.",
+        str,
+        _V13,
+    ),
+)
+autofocus_lut.add_entry(
+    "wd_guess",
+    _optional_menu(
+        "Working Distance Guess",
+        "Where the search window centers. nominal_plus_advance: the predicted working distance. "
+        "previous_plus_advance: the last autofocus result plus the predicted change since then. "
+        "Empty: the default.",
+        autofocus_wd_guesses,
+        str,
+    ),
+)
+autofocus_lut.add_entry(
+    "search_range_mm",
+    _optional_entry(
+        "Search Range (mm)",
+        "Half-width of the working-distance search window. Empty: the default.",
+        float,
+    ),
+)
+autofocus_lut.add_entry(
+    "resolution_width_px",
+    _optional_menu(
+        "Frame Width (px)",
+        "Width of the live frames scored. Empty: the default.",
+        autofocus_resolution_widths,
+        int,
+    ),
+)
+autofocus_lut.add_entry(
+    "hfw_mm",
+    _optional_entry(
+        "Horizontal Field Width (mm)",
+        "Field width of the frames scored. Empty: the default.",
+        float,
+    ),
+)
+autofocus_lut.add_entry(
+    "dwell_us",
+    _optional_entry(
+        "Dwell Time (us)", "Dwell time of the frames scored. Empty: the default.", float
+    ),
+)
+autofocus_lut.add_entry(
+    "tolerance_um",
+    _optional_entry(
+        "Tolerance (um)",
+        "The working-distance resolution at which the search stops. Empty: the default.",
+        float,
+    ),
+)
+autofocus_lut.add_entry(
+    "max_iterations",
+    _optional_entry(
+        "Max Iterations",
+        "The most search evaluations per window. Empty: the default (15).",
+        int,
+    ),
+)
+autofocus_lut.add_entry(
+    "save_frames",
+    _checkbox(
+        "Save Frames",
+        False,
+        "Save every frame the search scores to <exp_dir>/<step name>_autofocus/<slice>/, "
+        "with the microscope metadata.",
+    ),
+)
+
+pattern_advance_lut = LUT("advance")
+pattern_advance_lut.add_entry(
+    "axis",
+    _optional_menu(
+        "Advance Axis",
+        "The pattern axis the pattern center moves along each slice (patterning frame, +y up). "
+        "Required when the stage update mode is never.",
+        pattern_advance_axes,
+        str,
+    ),
+)
+pattern_advance_lut.add_entry(
+    "sign",
+    _optional_menu(
+        "Advance Sign",
+        "1 or -1: the direction along the axis. Required when the stage update mode is never.",
+        pattern_advance_signs,
+        int,
+    ),
+)
+
+# Electron-beam image, EBSD and EDS steps follow the cut face.
+for _lut in (image_lut, ebsd_lut, eds_lut):
+    _lut["step_general"].add_entry("track_cut_face", deepcopy(track_cut_face))
+# Alignment applies to image, fib, EBSD and EDS steps. Autofocus skips fib steps.
+for _lut in (image_lut, fib_lut, ebsd_lut, eds_lut):
+    _lut["step_general"].add_entry("alignment", deepcopy(alignment_lut))
+for _lut in (image_lut, ebsd_lut, eds_lut):
+    _lut["step_general"].add_entry("autofocus", deepcopy(autofocus_lut))
+# Pattern shift moves a FIB pattern, so only fib steps keep that key.
+for _lut in (image_lut, ebsd_lut, eds_lut):
+    _lut["step_general"]["alignment"].remove_entry("use_pattern_shift")
+    _lut["step_general"]["alignment"].remove_entry("max_residual_for_pattern_shift_um")
+fib_lut["mill"]["pattern"].add_entry("advance", deepcopy(pattern_advance_lut))
 
 
 LUTs = {
