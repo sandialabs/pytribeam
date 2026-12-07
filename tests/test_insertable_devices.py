@@ -1,4 +1,5 @@
 # python standard libraries
+from types import SimpleNamespace
 
 # 3rd party libraries
 import pytest
@@ -200,6 +201,107 @@ class TestDeviceMovement:
             if detector == tbt.DetectorType.CBS:
                 assert insertable == True
                 assert state == tbt.RetractableDeviceState.RETRACTED
+
+    @staticmethod
+    def _electron_detector_settings(microscope):
+        """Detector type, mode, brightness, and contrast on the electron beam."""
+        return (
+            microscope.detector.type.value,
+            microscope.detector.mode.value,
+            round(microscope.detector.brightness.value, 3),
+            round(microscope.detector.contrast.value, 3),
+        )
+
+    def _check_retract_restores_detector_settings(self, microscope, detector):
+        """Leave *detector* active on the electron beam (upper-left quad) with
+        unusual brightness/contrast, retract all devices from another quad, and
+        check the view, that quad's device, and the electron beam's detector
+        settings are all as they were. Each quad has its own active device."""
+        img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_LEFT)
+        img.set_beam_device(microscope=microscope, device=tbt.Device.ELECTRON_BEAM)
+        img.detector_type(microscope=microscope, detector=detector)
+        img.detector_brightness(microscope=microscope, brightness=0.137)
+        img.detector_contrast(microscope=microscope, contrast=0.291)
+        before = self._electron_detector_settings(microscope)
+        # retract from another quad, whose view and device must also come back
+        img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_RIGHT)
+        other_quad_device = microscope.imaging.get_active_device()
+
+        assert devices.retract_all_devices(
+            microscope=microscope, enable_EBSD=False, enable_EDS=False
+        )
+
+        assert microscope.imaging.get_active_view() == tbt.ViewQuad.UPPER_RIGHT.value
+        assert microscope.imaging.get_active_device() == other_quad_device
+        img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_LEFT)
+        assert microscope.imaging.get_active_device() == tbt.Device.ELECTRON_BEAM.value
+        assert self._electron_detector_settings(microscope) == before
+
+    @pytest.mark.simulated
+    def test_retract_all_devices_restores_detector_settings_simulated(self, microscope):
+        """The simulator has nothing to retract, but checking each detector
+        still switches between them."""
+        img.set_beam_device(microscope=microscope, device=tbt.Device.ELECTRON_BEAM)
+        types = microscope.detector.type.available_values
+        assert len(types) > 1, "needs more than one detector to switch between"
+        self._check_retract_restores_detector_settings(
+            microscope, tbt.DetectorType(types[0])
+        )
+
+    @pytest.mark.hardware
+    def test_retract_all_devices_restores_detector_settings(self, microscope):
+        """T1 with its own brightness/contrast comes back after a retract, as
+        it must after every MCP stage move."""
+        self._check_retract_restores_detector_settings(microscope, tbt.DetectorType.T1)
+
+    @pytest.mark.simulated
+    def test_retract_all_devices_retracts_when_settings_unreadable(self):
+        """If the current detector cannot be read, the retract still runs and
+        warns that the settings were not put back."""
+        retracted = []
+
+        class Type:
+            """Settable, but unreadable until a detector has been selected."""
+
+            available_values = [tbt.DetectorType.CBS.value]
+            selected = None
+
+            @property
+            def value(self):
+                if self.selected is None:
+                    raise RuntimeError("cannot read the External detector")
+                return self.selected
+
+            @value.setter
+            def value(self, new):
+                self.selected = new
+
+        def retract():
+            retracted.append(detector.type.value)
+            detector.state = tbt.RetractableDeviceState.RETRACTED.value
+
+        detector = SimpleNamespace(
+            type=Type(),
+            state=tbt.RetractableDeviceState.INSERTED.value,
+            retract=retract,
+        )
+        device = {"active": tbt.Device.ELECTRON_BEAM.value}
+        microscope = SimpleNamespace(
+            detector=detector,
+            imaging=SimpleNamespace(
+                get_active_view=lambda: tbt.ViewQuad.UPPER_LEFT.value,
+                set_active_view=lambda quad: None,
+                get_active_device=lambda: device["active"],
+                set_active_device=lambda d: device.update(active=int(d)),
+                start_acquisition=lambda: None,  # the CCD view during a retract
+                stop_acquisition=lambda: None,
+            ),
+        )
+        with pytest.warns(UserWarning, match="Could not read the detector settings"):
+            assert devices.retract_all_devices(
+                microscope=microscope, enable_EBSD=False, enable_EDS=False
+            )
+        assert retracted == [tbt.DetectorType.CBS.value]
 
     @pytest.mark.hardware
     def test_retract_all_devices(self, microscope):

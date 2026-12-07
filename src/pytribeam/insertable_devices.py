@@ -145,6 +145,7 @@ __all__ = [
 
 # Default python modules
 # from functools import singledispatch
+import contextlib
 import time
 import warnings
 
@@ -499,6 +500,8 @@ def retract_all_devices(
 
     This function retracts all insertable devices, first retracting microscope detectors and then retracting EBSD/EDS detectors if they are integrated and enabled.
 
+    Checking each microscope detector makes it the active detector in turn, so the electron beam's detector type, mode, brightness, and contrast are put back afterwards, as is the active view. The upper-left quad is left on the electron beam, which has access to the insertable detectors. If they cannot be put back, a warning is given: the devices are still retracted.
+
     ## Parameters
 
     - `microscope` (`tbt.Microscope`): The microscope object for accessing the Autoscript API.
@@ -516,22 +519,40 @@ def retract_all_devices(
     print("\tRetracting devices, do not interact with xTUI during this process...")
     initial_view = tbt.ViewQuad(microscope.imaging.get_active_view())
     device_access(microscope)
-
-    for detector in microscope.detector.type.available_values:
-        detector = tbt.DetectorType(detector)  # overwrite
-        state = detector_state(
-            microscope=microscope,
-            detector=detector,
-        )
-        if (
-            state != tbt.RetractableDeviceState.STATIONARY
-            and state != tbt.RetractableDeviceState.RETRACTED
-        ):
-            # if (state is not None) and (state != tbt.RetractableDeviceState.RETRACTED):
-            retract_device(
-                microscope=microscope,
-                detector=detector,
+    # Restores the electron beam's detector settings in the upper-left quad
+    # (each quad has its own active device). Retracting must not depend on
+    # reading them: if they cannot be read, retract anyway and say so.
+    restore = contextlib.ExitStack()
+    try:
+        restore.enter_context(
+            img.detector_settings_restored(
+                microscope, tbt.Device.ELECTRON_BEAM, brightness_contrast=True
             )
+        )
+    except Exception as error:
+        warnings.warn(
+            "Could not read the detector settings, so they will not be put back "
+            f"after retracting: {error}"
+        )
+    try:
+        with restore:
+            for detector in microscope.detector.type.available_values:
+                detector = tbt.DetectorType(detector)  # overwrite
+                state = detector_state(
+                    microscope=microscope,
+                    detector=detector,
+                )
+                if (
+                    state != tbt.RetractableDeviceState.STATIONARY
+                    and state != tbt.RetractableDeviceState.RETRACTED
+                ):
+                    retract_device(
+                        microscope=microscope,
+                        detector=detector,
+                    )
+    except img.RestoreError as error:
+        # The detectors are retracted; only the UI settings were not put back.
+        warnings.warn(f"Devices retracted, but: {error}")
 
     # EBSD/EDS detectors:
     if external is None:
