@@ -213,26 +213,28 @@ class TestDeviceMovement:
         )
 
     def _check_retract_restores_detector_settings(self, microscope, detector):
-        """Leave *detector* active with unusual brightness/contrast, retract all
-        devices, and check the detector, its settings, the device, and the view
-        are all as they were."""
+        """Leave *detector* active on the electron beam (upper-left quad) with
+        unusual brightness/contrast, retract all devices from another quad, and
+        check the view, that quad's device, and the electron beam's detector
+        settings are all as they were. Each quad has its own active device."""
         img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_LEFT)
         img.set_beam_device(microscope=microscope, device=tbt.Device.ELECTRON_BEAM)
         img.detector_type(microscope=microscope, detector=detector)
         img.detector_brightness(microscope=microscope, brightness=0.137)
         img.detector_contrast(microscope=microscope, contrast=0.291)
         before = self._electron_detector_settings(microscope)
-        # finish on another device and view, which must also come back
-        img.set_beam_device(microscope=microscope, device=tbt.Device.ION_BEAM)
+        # retract from another quad, whose view and device must also come back
         img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_RIGHT)
+        other_quad_device = microscope.imaging.get_active_device()
 
         assert devices.retract_all_devices(
             microscope=microscope, enable_EBSD=False, enable_EDS=False
         )
 
         assert microscope.imaging.get_active_view() == tbt.ViewQuad.UPPER_RIGHT.value
-        assert microscope.imaging.get_active_device() == tbt.Device.ION_BEAM.value
-        img.set_beam_device(microscope=microscope, device=tbt.Device.ELECTRON_BEAM)
+        assert microscope.imaging.get_active_device() == other_quad_device
+        img.set_view(microscope=microscope, quad=tbt.ViewQuad.UPPER_LEFT)
+        assert microscope.imaging.get_active_device() == tbt.Device.ELECTRON_BEAM.value
         assert self._electron_detector_settings(microscope) == before
 
     @pytest.mark.simulated
@@ -291,6 +293,8 @@ class TestDeviceMovement:
                 set_active_view=lambda quad: None,
                 get_active_device=lambda: device["active"],
                 set_active_device=lambda d: device.update(active=int(d)),
+                start_acquisition=lambda: None,  # the CCD view during a retract
+                stop_acquisition=lambda: None,
             ),
         )
         with pytest.warns(UserWarning, match="Could not read the detector settings"):

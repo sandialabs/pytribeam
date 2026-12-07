@@ -486,7 +486,7 @@ def retract_all_devices(
 
     This function retracts all insertable devices, first retracting microscope detectors and then retracting EBSD/EDS detectors if they are integrated and enabled.
 
-    Checking each microscope detector makes it the active detector in turn, so the electron beam's detector type, mode, brightness, and contrast are put back afterwards, as are the active device and view. If they cannot be put back, a warning is given: the devices are still retracted.
+    Checking each microscope detector makes it the active detector in turn, so the electron beam's detector type, mode, brightness, and contrast are put back afterwards, as is the active view. The upper-left quad is left on the electron beam, which has access to the insertable detectors. If they cannot be put back, a warning is given: the devices are still retracted.
 
     ## Parameters
 
@@ -504,9 +504,10 @@ def retract_all_devices(
     """
     print("\tRetracting devices, do not interact with xTUI during this process...")
     initial_view = tbt.ViewQuad(microscope.imaging.get_active_view())
-    # Entered before device_access, so the device active now is the one put
-    # back. Retracting must not depend on reading the current settings: if
-    # they cannot be read, retract anyway and say they were not restored.
+    device_access(microscope)
+    # Restores the electron beam's detector settings in the upper-left quad
+    # (each quad has its own active device). Retracting must not depend on
+    # reading them: if they cannot be read, retract anyway and say so.
     restore = contextlib.ExitStack()
     try:
         restore.enter_context(
@@ -521,7 +522,6 @@ def retract_all_devices(
         )
     try:
         with restore:
-            device_access(microscope)
             for detector in microscope.detector.type.available_values:
                 detector = tbt.DetectorType(detector)  # overwrite
                 state = detector_state(
