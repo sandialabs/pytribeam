@@ -51,7 +51,7 @@ from starlette.responses import JSONResponse  # starlette ships with the mcp SDK
 from pytribeam import __version__
 from pytribeam.mcp import audit as audit_log
 from pytribeam.mcp import docs
-from pytribeam.mcp import project_lock
+from pytribeam.mcp import project_lock, self_check
 from pytribeam.mcp.capabilities import (
     diagnostics,
     hardware,
@@ -68,7 +68,14 @@ from pytribeam.mcp.connection import MicroscopeConnection
 # Hand-written and reviewed. A capability module that is not listed here is
 # never loaded, whatever the configuration says. Fail closed.
 CAPABILITY_MODULES = (
-    diagnostics, records, userguide, state, hardware, views, imaging, stage
+    diagnostics,
+    records,
+    userguide,
+    state,
+    hardware,
+    views,
+    imaging,
+    stage,
 )
 
 # Sent to the client once, at initialization. Keep it to what an agent needs
@@ -88,7 +95,8 @@ A tool call that was cancelled, timed out, or failed unexpectedly may still \
 have acted: an image may have been taken or the stage moved. Before going on \
 after one, and at the start of a session, call get_recent_activity (and \
 list_images if you were imaging) to see what actually happened; tell the user \
-about any call marked interrupted. Do not repeat an action until you know \
+about any call marked interrupted. At the start of a session, also call \
+list_findings to pick up what earlier sessions learned. Do not repeat an action until you know \
 whether it ran. After any failed call, read the state again rather than \
 assuming nothing changed.
 
@@ -120,8 +128,9 @@ well-focused image at a useful magnification before surveying more widely.
 - Do not set a feature aside on first impression. If a search stalls, \
 revisit what you dismissed and state the assumptions you made.
 - If the goal is ambiguous, ask the user early rather than after a long survey.
-- Report findings to the user as you go, citing image ids and state ids, so \
-the work can be picked up again if the session ends.
+- Report findings to the user as you go, citing image ids and state ids, and \
+save each with record_finding: the conversation can run out or be lost, and \
+recorded findings are what the next session starts from.
 """
 
 # --- HTTP transport constants ----------------------------------------------
@@ -130,7 +139,6 @@ HEALTH_PATH = "/healthz"  # unauthenticated liveness check, returns no data
 
 log = logging.getLogger("pytribeam.mcp")
 audit = logging.getLogger("pytribeam.mcp.audit")
-
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +175,17 @@ def setup_logging(config: ServerConfig) -> None:
     root.propagate = False  # keep our records out of any handlers the SDK installs
 
 
+# Set by build_server: module-level so _audited can redact the HTTP bearer
+# token without it passing through every tool's closure.
+_SECRET: dict = {}
+
+
+def _redact(text: str) -> str:
+    """Remove the HTTP bearer token from *text*, should it ever appear."""
+    token = _SECRET.get("token")
+    return text.replace(token, "[redacted]") if token else text
+
+
 # Tools that run even while the connection has a fault: they are how the
 # operator clears it. Everything else above tier 0 is refused.
 FAULT_EXEMPT = ("clear_fault",)
@@ -185,8 +204,11 @@ def _audited(
     * Raise ``ToolError`` for anything the agent should read and act on: a
       refusal, an out-of-range value, an interlock. Its message is returned to
       the agent verbatim, so write it for the agent.
-    * Any other exception is a bug or a hardware fault. The SDK reports it to
-      the agent only as a generic failure; the traceback goes to server.log.
+    * Any other exception is a bug or a hardware fault. The agent gets its
+      type and message (``RuntimeError: ...``), which is usually what makes
+      the problem diagnosable, and a note that the traceback is in
+      server.log. The bearer token is never in an exception, and is redacted
+      if it somehow is.
 
     Tools that use the microscope are serialized with ``connection.hold``,
     one call at a time across every transport and client. The SDK runs sync
@@ -210,9 +232,7 @@ def _audited(
         }
         # The SDK passes the request Context in by keyword; it is not an
         # argument the agent chose, and does not serialize.
-        record["args"] = {
-            k: v for k, v in kwargs.items() if not isinstance(v, Context)
-        }
+        record["args"] = {k: v for k, v in kwargs.items() if not isinstance(v, Context)}
         if tier > 0:
             # Written before the tool runs: if the process dies mid-action,
             # this is the record that it started.
@@ -237,9 +257,14 @@ def _audited(
             record.update(ok=False, refused=True, error=str(exc))
             raise
         except Exception as exc:
-            record.update(ok=False, refused=False, error=f"{type(exc).__name__}: {exc}")
+            detail = _redact(f"{type(exc).__name__}: {exc}")
+            record.update(ok=False, refused=False, error=detail)
             log.exception("tool %s failed unexpectedly", fn.__name__)
-            raise
+            raise ToolError(
+                f"{fn.__name__} failed unexpectedly: {detail}. This is a server "
+                "or hardware fault, not a refusal; the full traceback is in the "
+                "server log. Check get_recent_activity before retrying."
+            ) from exc
         else:
             record["ok"] = True
             if fn.__name__ == "clear_fault" and isinstance(result, dict):
@@ -259,9 +284,7 @@ def _audited(
 # ---------------------------------------------------------------------------
 # Server construction
 # ---------------------------------------------------------------------------
-def _adder(
-    server: MCPServer, tier: int, connection: MicroscopeConnection
-) -> Callable:
+def _adder(server: MCPServer, tier: int, connection: MicroscopeConnection) -> Callable:
     """The ``add`` function handed to one capability module's ``register``.
 
     Pass ``uses_microscope=False`` for a tool that never touches the hardware,
@@ -296,6 +319,7 @@ def build_server(config: ServerConfig, modules=CAPABILITY_MODULES) -> MCPServer:
     server = MCPServer(name="pytribeam", version=__version__, instructions=INSTRUCTIONS)
     docs.register(server)  # userguide pages, at every tier: files only
     connection = MicroscopeConnection(config)
+    _SECRET["token"] = config.http_token
     for module in modules:
         if module.TIER > config.max_tier:
             log.info(
@@ -306,6 +330,7 @@ def build_server(config: ServerConfig, modules=CAPABILITY_MODULES) -> MCPServer:
             )
             continue
         module.register(_adder(server, module.TIER, connection), config, connection)
+    server.pytribeam_connection = connection  # for main()'s self-check
     return server
 
 
@@ -345,11 +370,15 @@ class BearerTokenASGI:
             client = scope.get("client") or ("?", 0)
             log.warning(
                 "rejected unauthenticated %s %s from %s",
-                scope.get("method"), scope.get("path"), client[0],
+                scope.get("method"),
+                scope.get("path"),
+                client[0],
             )
             # No WWW-Authenticate header on purpose: some MCP clients treat it
             # as a cue to start an OAuth flow, which this server does not offer.
-            await JSONResponse({"error": "unauthorized"}, status_code=401)(scope, receive, send)
+            await JSONResponse({"error": "unauthorized"}, status_code=401)(
+                scope, receive, send
+            )
             return
 
         await self._app(scope, receive, send)
@@ -382,7 +411,9 @@ def _build_http_app(server: MCPServer, config: ServerConfig):
         kwargs["transport_security"] = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=hosts,
-            allowed_origins=[f"http://{h}" for h in hosts],  # browsers only (e.g. Inspector)
+            allowed_origins=[
+                f"http://{h}" for h in hosts
+            ],  # browsers only (e.g. Inspector)
         )
         log.info("HTTP Host allowlist: %s", hosts)
     elif config.http_allowed_hosts:
@@ -420,7 +451,11 @@ def serve_http(server: MCPServer, config: ServerConfig) -> None:
     # A single process means one microscope connection and one safety state.
     # lifespan="on" makes startup fail loudly if the SDK session manager cannot start.
     uvicorn.run(
-        app, host=config.http_host, port=config.http_port, lifespan="on", log_level="info"
+        app,
+        host=config.http_host,
+        port=config.http_port,
+        lifespan="on",
+        log_level="info",
     )
 
 
@@ -439,15 +474,22 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         raise SystemExit(str(exc)) from exc
     setup_logging(config)
     log.info("starting pytribeam MCP server %s with %s", __version__, config.summary())
-    log.info("session %s; any fault from an earlier session is cleared by this restart",
-             audit_log.SESSION_ID)
+    log.info(
+        "session %s; any fault from an earlier session is cleared by this restart",
+        audit_log.SESSION_ID,
+    )
     for op in audit_log.interrupted(audit_log.read(config.log_dir / "audit.jsonl")):
         log.warning(
             "an earlier session stopped during %s (op %s, %s); the microscope may "
             "be part way through it",
-            op.get("tool"), op.get("op_id"), op.get("time"),
+            op.get("tool"),
+            op.get("op_id"),
+            op.get("time"),
         )
     server = build_server(config)
+    # Before serving, so the first call can say what is wrong. Never fails
+    # startup; ping and get_server_info report it.
+    self_check.run(config, server.pytribeam_connection)
     try:
         if config.transport == "http":
             serve_http(server, config)

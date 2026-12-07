@@ -27,6 +27,7 @@ The server is configured through environment variables:
 | `PYTRIBEAM_MCP_PROJECT_DIR` | Folder for this project's logs and saved states | `%LOCALAPPDATA%/pytribeam/mcp` |
 | `PYTRIBEAM_MCP_MAX_FRAME_S` | Estimated image time above which the agent must pass `confirm_long` | `300` |
 | `PYTRIBEAM_MCP_HARD_MAX_FRAME_S` | Estimated image time above which an image is always refused | `1800` |
+| `PYTRIBEAM_MCP_ALLOWED_DETECTORS` | Comma-separated detector types the agent may use, e.g. `ETD,TLD`. Others are listed but refused for imaging; a retractable one also needs tier 4. An unknown name stops the server at startup. | all detectors |
 
 Settings can also live in a file of `KEY=VALUE` lines. The server reads
 `%LOCALAPPDATA%/pytribeam/mcp.env` if it exists, or the file named by `--env-file`
@@ -44,10 +45,11 @@ at an experiment's folder keeps that experiment's record in one place:
 ├── states/
 │   ├── s0001.yml        # every state the agent reads, saved in full
 │   └── ...
-└── images/              # written by collect_single_image
-    ├── i0001.tif        # the image
-    ├── i0001.yml        # its settings, stats, and stage position
-    └── ...
+├── images/              # written by collect_single_image
+│   ├── i0001.tif        # the image
+│   ├── i0001.yml        # its settings, stats, and stage position
+│   └── ...
+└── notes.jsonl          # findings from record_finding, one per line
 ```
 
 State ids are the file names and continue across sessions, so the agent can
@@ -87,6 +89,18 @@ timeout. Set it to at least 10 minutes. For Claude Code, set
 in. In the Inspector, raise the request timeout under Configuration (and, if
 your version has it, the option to reset the timeout on progress). The server sends progress about
 every 5 s while an image acquires.
+
+**Context limits.** Every image preview a tool returns stays in the
+conversation. Previews are small JPEGs by default (512 px from
+`collect_single_image`, 768 px from `view_image`; each result reports its
+`preview.bytes`), but a long session still accumulates them. In the first
+hardware session the client's context estimate was far below what the
+backend (Bedrock, through LiteLLM) actually rejected, so auto-compact never
+ran and `/compact` then failed too. When the backend's real limit is lower
+than the client assumes, start Claude Code with an explicit auto-compact
+window below that limit, e.g. `claude --autocompact 150000` (the flag takes
+`auto` or at least 100k tokens). Claude Code has no documented setting for a
+proxied model's real context window, so the flag is the lever.
 
 For other MCP clients, most clients that use a JSON config (Claude Desktop, Cursor, and others) accept this format:
 
@@ -230,9 +244,9 @@ briefly and then undoes.
 
 | Tier | Meaning | Modules | Tools |
 |---|---|---|---|
-| 0 | **Diagnostics.** The server, its connection, the files it saved, and the userguide pages it ships. Never reads or changes the microscope beyond one connection check. | `diagnostics`, `records`, `userguide` | `ping`, `get_server_info`, `check_connection`, `reconnect`, `get_recent_activity`, `list_states`, `list_images`, `view_image`, `read_userguide` |
-| 1 | **Microscope reads and UI.** Reads the microscope, and may change the view, device, detector selection, or coordinate system, but never moves hardware or exposes the sample. | `state`, `hardware`, `views` | `get_state`, `compare_states`, `get_imaging_limits`, `set_view`, `get_available_detector_types`, `get_available_detector_modes`, `get_available_insertable_detectors`, `get_stage_position`, `get_stage_limits`, `clear_fault` |
-| 2 | **Electron exposure.** Scans the sample with the electron beam: imaging and auto functions. Fixed (non-retractable) detectors only. No hardware movement. | `imaging` | `prepare_imaging`, `collect_single_image` (electron beam) |
+| 0 | **Diagnostics.** The server, its connection, the files it saved, and the userguide pages it ships. Never reads or changes the microscope beyond one connection check. | `diagnostics`, `records`, `userguide` | `ping`, `get_server_info`, `check_connection`, `reconnect`, `get_recent_activity`, `list_states`, `list_images`, `view_image`, `read_userguide`, `record_finding`, `list_findings` |
+| 1 | **Microscope reads and UI.** Reads the microscope, and may change the view, device, detector selection, or coordinate system, but never moves hardware or exposes the sample. | `state`, `hardware`, `views` | `get_state`, `compare_states`, `get_imaging_limits`, `set_view`, `get_available_detector_types`, `get_available_detector_modes`, `get_available_insertable_detectors`, `list_detectors`, `get_stage_position`, `get_stage_limits`, `clear_fault` |
+| 2 | **Electron exposure.** Scans the sample with the electron beam: imaging and auto functions. Fixed (non-retractable) detectors only. No hardware movement. | `imaging` | `prepare_imaging`, `collect_single_image`, `focus_series` (electron beam) |
 | 3 | **Stage movement.** Moves the stage, retracting insertable detectors first. Imaging still uses fixed detectors only. | `stage` | `move_to_position` |
 | 4 | **Insertable detectors.** The imaging tools may also use retractable detectors, which are inserted if needed. | `imaging` (no new tools) | `prepare_imaging`, `collect_single_image` |
 | 5 | **Ion beam and high-risk.** Anything that acts on the ion beam (imaging, auto functions, probing the ion device), milling, and other operations that remove material. | `imaging` (ion), TBD | `prepare_imaging`, `collect_single_image` (ion beam); milling TBD |
@@ -295,7 +309,7 @@ A few implementation notes:
 - Always validate inputs and handle edge cases to prevent unexpected behavior and maintain system stability.
 - Use flat, simple data structures for communication with the agent (inputs, results), avoiding nested objects and complex types. Put units in the argument names. `None` should mean "leave this setting as it is".
 - Docstrings should be clear and concise, describing the tool's purpose, side effects, units, and what a refusal means. Avoid NumPy-style parameter sections; the schema already lists the arguments.
-- **Annotations must be honest.** Pass `read_only=True` only for tools that change nothing at all, which is exactly tier 0. A tool that changes the UI and puts it back is not read-only. Pass `destructive=True` for anything that exposes the sample to a beam, moves hardware, or can damage either: every tool at tier 2 and above. Clients use these hints to decide what to ask the user about, so a wrong `read_only` can let an action through unprompted.
+- **Annotations must be honest.** Pass `read_only=True` only for tools that change nothing at all. That is every tier 0 tool except `record_finding`, which writes `notes.jsonl` (no hardware). A tool that changes the UI and puts it back is not read-only. Pass `destructive=True` for anything that exposes the sample to a beam, moves hardware, or can damage either: every tool at tier 2 and above. Clients use these hints to decide what to ask the user about, so a wrong `read_only` can let an action through unprompted.
 - **Every scan has a time limit.** Any tool that scans the sample, including auto functions, estimates the scan time and checks it against the frame limits before it starts (step 3.5.3). Never add a scanning path that skips the check.
 - **Fail closed after a failed restore.** A tool that changes something temporarily and cannot put it back must not report success quietly: it marks the connection as needing the operator, and state-changing tools refuse until that is cleared (step 3.5.4).
 
@@ -819,7 +833,11 @@ fully testable without AutoScript.
   - `sharpness`: variance of a 3×3 Laplacian, normalized by the image's mean
     squared intensity, so it compares across brightness. It is only
     meaningful relative to other images of the same area at the same settings;
-    say so in the docstring.
+    say so in the docstring. *Superseded (M8):* removed from `stats`. On noisy
+    SEM frames it tracked noise, not focus, and a per-image score cannot be
+    compared across images scored at different binnings. Focus is now judged
+    with `focus_series`, which scores a series with pytribeam's
+    `image.focus_metric` at one binning.
 - **Docstring guidance for the agent:** use the preview to see what is in the
   image, and the statistics to judge brightness, contrast, and focus. E.g.
   `clipped_high_frac > 0.01` means lower the contrast or brightness; when
@@ -1038,8 +1056,7 @@ and should be designed with tier 5.
 - **Multi-page files** are refused.
 - **Statistics:** for images over about 16 Mpx, compute `stats` on a regular
   subsample (every 2nd pixel), and say so in the result (`stats.subsampled`).
-  A subsampled `sharpness` is measured at half the resolution, so compare it
-  only with other subsampled images.
+  (There is no longer a `sharpness` in `stats`; see 3.7.)
 - **Done when** tests show an oversized synthetic TIFF refused before its
   pixels are read, which you can check by monkeypatching `tifffile.imread` to
   fail.

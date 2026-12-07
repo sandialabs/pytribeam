@@ -126,6 +126,29 @@ def _env_file_values(explicit: Optional[Path]) -> dict:
     return {}
 
 
+def _check_detector_names(names) -> None:
+    """Raise ``ValueError`` for any name that is not a ``DetectorType`` value.
+
+    Imports ``pytribeam.types`` (and so AutoScript), which does not connect to
+    anything; it is only needed when an allow-list is set.
+    """
+    try:
+        from pytribeam import types as tbt
+    except ImportError as exc:
+        raise ValueError(
+            "The allowed detectors cannot be checked: pytribeam's detector "
+            f"types need AutoScript, which did not import ({exc})."
+        ) from exc
+
+    valid = {member.value for member in tbt.DetectorType}
+    unknown = [name for name in names if name not in valid]
+    if unknown:
+        raise ValueError(
+            f"Unknown detector type(s) in the allowed detectors: {', '.join(unknown)}. "
+            f"Valid values: {', '.join(sorted(valid))}."
+        )
+
+
 def _split_csv(value: Optional[str]) -> list:
     """'a, b,,c' -> ['a', 'b', 'c']; None or '' -> []."""
     return [item.strip() for item in (value or "").split(",") if item.strip()]
@@ -162,6 +185,10 @@ class ServerConfig:
     # Extra Host-header values accepted by the SDK's DNS-rebinding protection,
     # e.g. "host.containers.internal". Loopback names are always accepted.
     http_allowed_hosts: tuple[str, ...] = ()
+    # Detector types the agent may use (DetectorType values, e.g. "ETD").
+    # Empty means every detector, subject to the tier. Listing and probing
+    # still report all of them; using one that is not here is refused.
+    allowed_detectors: tuple[str, ...] = ()
     # The operator's statement that a non-loopback http_host is a host-only
     # virtual adapter (e.g. the WSL vEthernet), reachable only from this PC.
     allow_host_only_http: bool = False
@@ -192,6 +219,8 @@ class ServerConfig:
                 "need 0 < max_frame_s <= hard_max_frame_s, got "
                 f"{self.max_frame_s} and {self.hard_max_frame_s}"
             )
+        if self.allowed_detectors:
+            _check_detector_names(self.allowed_detectors)
 
         # Transport checks. argparse 'choices' does not validate defaults that
         # come from the environment, so the transport is checked here as well.
@@ -344,9 +373,19 @@ class ServerConfig:
             "Repeatable; replaces PYTRIBEAM_MCP_HTTP_ALLOWED_HOSTS (comma-separated).",
         )
         p.add_argument(
+            "--allowed-detector",
+            action="append",
+            default=None,
+            metavar="DETECTOR",
+            help="Detector type the agent may use, e.g. ETD. Repeatable; replaces "
+            "PYTRIBEAM_MCP_ALLOWED_DETECTORS (comma-separated). Default: all "
+            "detectors, subject to the tier.",
+        )
+        p.add_argument(
             "--allow-host-only-http",
             action="store_true",
-            default=_env("ALLOW_HOST_ONLY_HTTP", "").strip().lower() in ("1", "true", "yes"),
+            default=_env("ALLOW_HOST_ONLY_HTTP", "").strip().lower()
+            in ("1", "true", "yes"),
             help="Allow --http-host to be a non-loopback address. Only for a "
             "host-only virtual adapter (e.g. WSL vEthernet): the bearer token is "
             "sent in plain text.",
@@ -358,6 +397,11 @@ class ServerConfig:
             if a.http_allowed_host is not None
             else _split_csv(_env("HTTP_ALLOWED_HOSTS"))
         )
+        detectors = (
+            a.allowed_detector
+            if a.allowed_detector is not None
+            else _split_csv(_env("ALLOWED_DETECTORS"))
+        )
         token = _env("HTTP_TOKEN")
 
         try:
@@ -365,7 +409,9 @@ class ServerConfig:
                 max_tier=a.max_tier,
                 microscope_host=a.microscope_host,
                 microscope_port=a.microscope_port,
-                project_dir=Path(a.project_dir) if a.project_dir else default_project_dir(),
+                project_dir=Path(a.project_dir)
+                if a.project_dir
+                else default_project_dir(),
                 log_level=a.log_level.upper(),
                 max_frame_s=a.max_frame_s,
                 hard_max_frame_s=a.hard_max_frame_s,
@@ -373,6 +419,7 @@ class ServerConfig:
                 http_host=a.http_host,
                 http_port=a.http_port,
                 http_allowed_hosts=tuple(allowed),
+                allowed_detectors=tuple(_split_csv(",".join(detectors))),
                 allow_host_only_http=a.allow_host_only_http,
                 http_token=token.strip() if token else None,
             )
@@ -395,6 +442,7 @@ class ServerConfig:
             "http_host": self.http_host,
             "http_port": self.http_port,
             "http_allowed_hosts": list(self.http_allowed_hosts),
+            "allowed_detectors": list(self.allowed_detectors) or "all",
             "allow_host_only_http": self.allow_host_only_http,
             "http_token_set": bool(self.http_token),
         }

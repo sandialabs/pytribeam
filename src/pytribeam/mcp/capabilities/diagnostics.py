@@ -28,6 +28,7 @@ from typing import Any, Dict, Optional
 
 from pytribeam import __version__
 from pytribeam.mcp import audit as audit_log
+from pytribeam.mcp import self_check
 from pytribeam._package_metadata import get_autoscript_version
 from pytribeam.mcp.config import TIERS
 
@@ -68,6 +69,9 @@ def register(add, config, connection) -> None:
         """Echo a message back along with basic server details.
 
         Use this to confirm the connection to the pytribeam server works.
+        ``self_check`` is the result of the server's startup check (can it
+        import pytribeam and AutoScript, and reach the microscope); if it is
+        not ok, report its failing check to the user before anything else.
         Touches no hardware and has no side effects.
         """
         return {
@@ -76,6 +80,7 @@ def register(add, config, connection) -> None:
             "pytribeam_version": __version__,
             "max_tier": config.max_tier,
             "microscope_host": config.microscope_host,
+            "self_check": self_check.report(),
         }
 
     def get_server_info() -> dict:
@@ -85,6 +90,9 @@ def register(add, config, connection) -> None:
         above ``max_tier`` are not available, and only the operator can raise
         it. ``connected`` says whether a microscope connection is currently
         open, and ``busy`` names the tool using the microscope, if any.
+        ``allowed_detectors`` are the detectors the operator lets you use
+        ("all" if no list is set); others are listed by the detector tools
+        but refused for imaging.
         ``max_frame_s`` and ``hard_max_frame_s`` are the image time limits
         (see ``collect_single_image``). Touches no hardware and never connects; use
         ``check_connection`` to test the microscope.
@@ -105,9 +113,11 @@ def register(add, config, connection) -> None:
             "microscope_host": config.microscope_host,
             "microscope_port": config.microscope_port,
             "connected": connection.connected,
+            "allowed_detectors": list(config.allowed_detectors) or "all",
             "max_frame_s": config.max_frame_s,
             "hard_max_frame_s": config.hard_max_frame_s,
             "busy": connection.busy.describe() if connection.busy else None,
+            "self_check": self_check.report(),
         }
 
     def check_connection() -> dict:

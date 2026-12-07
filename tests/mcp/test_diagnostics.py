@@ -27,7 +27,10 @@ def anyio_backend():
 @pytest.fixture
 def config(tmp_path):
     return ServerConfig(
-        max_tier=1, microscope_host="scope-pc", microscope_port=7520, project_dir=tmp_path
+        max_tier=1,
+        microscope_host="scope-pc",
+        microscope_port=7520,
+        project_dir=tmp_path,
     )
 
 
@@ -210,9 +213,25 @@ async def test_interrupted_call_from_an_earlier_session(server, config):
         config,
         [
             {"op_id": "old.0001", "event": "started", "tool": "set_view", "tier": 1},
-            {"op_id": "old.0001", "event": "ended", "tool": "set_view", "tier": 1, "ok": True},
-            {"op_id": "old.0002", "event": "started", "tool": "collect_single_image", "tier": 2},
-            {"op_id": f"{audit.SESSION_ID}.9999", "event": "started", "tool": "prepare_imaging", "tier": 2},
+            {
+                "op_id": "old.0001",
+                "event": "ended",
+                "tool": "set_view",
+                "tier": 1,
+                "ok": True,
+            },
+            {
+                "op_id": "old.0002",
+                "event": "started",
+                "tool": "collect_single_image",
+                "tier": 2,
+            },
+            {
+                "op_id": f"{audit.SESSION_ID}.9999",
+                "event": "started",
+                "tool": "prepare_imaging",
+                "tier": 2,
+            },
         ],
     )
     async with Client(server) as client:
@@ -246,7 +265,11 @@ async def test_tool_calls_write_started_and_ended(tmp_path, scope, caplog):
     async with Client(build_server(cfg, modules=(diagnostics, module))) as client:
         await client.call_tool("act", {})
         await client.call_tool("ping", {})
-    records = [json.loads(r.getMessage()) for r in caplog.records if r.name == "pytribeam.mcp.audit"]
+    records = [
+        json.loads(r.getMessage())
+        for r in caplog.records
+        if r.name == "pytribeam.mcp.audit"
+    ]
     act = [r for r in records if r["tool"] == "act"]
     ping = [r for r in records if r["tool"] == "ping"]
     assert [r["event"] for r in act] == ["started", "ended"]

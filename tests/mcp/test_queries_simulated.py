@@ -76,11 +76,14 @@ async def test_invalid_detector_mode_query_is_refused(server):
     # does not list rather than assuming one.
     candidates = ["ICE", "CDEM", "ETD", "TLD", "TLD2", "CBS", "MD", "ABS"]
     async with Client(server) as client:
-        available = (await _call(client, "get_available_detector_types"))["detector_types"]
+        available = (await _call(client, "get_available_detector_types"))[
+            "detector_types"
+        ]
         unusable = next((d for d in candidates if d not in available), None)
         if unusable is not None:
             result = await client.call_tool(
-                "get_available_detector_modes", {"beam": "electron", "detector": unusable}
+                "get_available_detector_modes",
+                {"beam": "electron", "detector": unusable},
             )
     if unusable is None:
         pytest.skip("every candidate detector works with the electron beam")
@@ -88,17 +91,26 @@ async def test_invalid_detector_mode_query_is_refused(server):
 
 
 async def test_insertable_detectors(server):
+    """The simulator has no insertable detectors, so this only checks the call
+    works; the entries are checked on hardware (test_insertable_hardware.py)."""
     async with Client(server) as client:
         result = await _call(client, "get_available_insertable_detectors")
     for entry in result["detectors"]:
-        assert set(entry) == {"detector", "state"}
+        assert set(entry) == {"detector", "state", "allowed"}
 
 
 @pytest.mark.parametrize("beam", ["electron", "ion"])
 async def test_imaging_limits(server, beam):
     async with Client(server) as client:
         limits = await _call(client, "get_imaging_limits", {"beam": beam})
-    for key in ("voltage_kv", "current_na", "hfw_mm", "working_dist_mm", "rotation_deg", "dwell_us"):
+    for key in (
+        "voltage_kv",
+        "current_na",
+        "hfw_mm",
+        "working_dist_mm",
+        "rotation_deg",
+        "dwell_us",
+    ):
         assert limits[key]["min"] <= limits[key]["max"], key
     assert "1536x1024" in limits["preset_resolutions"]
     assert ("available_currents_na" in limits) == (beam == "ion")
@@ -111,3 +123,14 @@ async def test_stage_position_is_within_limits(server):
     assert position["coordinate_system"].lower() == "raw"
     for axis in ("x_mm", "y_mm", "z_mm", "t_deg"):
         assert limits[axis]["min"] <= position[axis] <= limits[axis]["max"], axis
+
+
+async def test_list_detectors_on_the_simulator(server):
+    async with Client(server) as client:
+        listing = await _call(client, "list_detectors")
+    by_type = {d["type"]: d for d in listing["detectors"]}
+    assert "ETD" in by_type and by_type["ETD"]["modes"]
+    # Every detector the simulator reports has a pytribeam description.
+    assert not [
+        t for t, d in by_type.items() if d["description"].startswith("No description")
+    ]

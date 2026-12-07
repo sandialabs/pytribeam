@@ -56,7 +56,9 @@ def _move(microscope, target: Dict[str, float]) -> None:
 
     stage.move_to_position(
         microscope,
-        tbt.StagePositionUser(**target, coordinate_system=tbt.StageCoordinateSystem.RAW),
+        tbt.StagePositionUser(
+            **target, coordinate_system=tbt.StageCoordinateSystem.RAW
+        ),
     )
 
 
@@ -126,7 +128,9 @@ def register(add, config, connection) -> None:
                     _stage_errors(exc)
                     raise
                 target = {
-                    axis: float(requested[axis]) if requested[axis] is not None else start[axis]
+                    axis: float(requested[axis])
+                    if requested[axis] is not None
+                    else start[axis]
                     for axis in AXES
                 }
                 t0 = time.monotonic()
@@ -134,7 +138,9 @@ def register(add, config, connection) -> None:
                 try:
                     _move(microscope, target)
                 except SystemError as exc:
-                    connection.set_fault(f"a stage move did not reach its target: {exc}")
+                    connection.set_fault(
+                        f"a stage move did not reach its target: {exc}"
+                    )
                     raise ToolError(
                         f"The stage did not reach the target after a retry: {exc} "
                         "Stop and tell the user; do not retry. The operator should "

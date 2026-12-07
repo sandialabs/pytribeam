@@ -46,6 +46,7 @@ from mcp.server.mcpserver import Context, Image
 from mcp.server.mcpserver.exceptions import ToolError
 
 from pytribeam.mcp import audit, state
+from pytribeam.mcp.capabilities import _images
 from pytribeam.mcp.capabilities._helpers import (
     acted,
     agent_errors,
@@ -74,6 +75,9 @@ PROGRESS_INTERVAL_S = 5.0
 # its own. Added to the frame estimate for progress and the time limit.
 SETTINGS_ALLOWANCE_S = 30.0
 
+# focus_series takes at most this many frames: enough for a coarse sweep.
+MAX_FOCUS_FRAMES = 15
+
 # A grab still running after estimate + max(60 s, 50 % of estimate) is
 # abandoned and the fault set: see grab_limit_s().
 GRAB_GRACE_MIN_S = 60.0
@@ -83,7 +87,6 @@ GRAB_GRACE_FRACTION = 0.5
 _AT_REST = ("Stationary",)
 _INSERTED = "Inserted"
 _FULL_FRAME_CB = {"left": 0.0, "top": 0.0, "width": 1.0, "height": 1.0}
-
 
 
 # ---------------------------------------------------------------------------
@@ -188,9 +191,7 @@ def _prepare(microscope, settings) -> None:
     image.set_view(microscope, settings.beam.default_view)
     image.prepare_imaging(settings)
     if isinstance(settings.scan.resolution, tbt.PresetResolution):
-        image.beam_scan_resolution(
-            settings.beam, microscope, settings.scan.resolution
-        )
+        image.beam_scan_resolution(settings.beam, microscope, settings.scan.resolution)
 
 
 def _collect(settings, path: Path) -> None:
@@ -199,6 +200,27 @@ def _collect(settings, path: Path) -> None:
     from pytribeam import image
 
     image.collect_single_image(save_path=path, img_settings=settings)
+
+
+def _focus_bin(data) -> int:
+    """pytribeam's ``image.focus_bin``: binning for a series, from one frame."""
+    from pytribeam import image
+
+    return image.focus_bin(data)
+
+
+def _focus_metric(data, bin_px: int) -> float:
+    """pytribeam's ``image.focus_metric`` at a fixed binning."""
+    from pytribeam import image
+
+    return image.focus_metric(data, bin_px=bin_px)
+
+
+def _set_working_distance(microscope, beam: str, wd_mm: float) -> None:
+    """pytribeam's ``image.beam_working_distance``."""
+    from pytribeam import image
+
+    image.beam_working_distance(_beam(beam), microscope, wd_mm=wd_mm)
 
 
 def _stage_position(microscope) -> Optional[Dict[str, Any]]:
@@ -224,7 +246,7 @@ def parse_resolution(resolution: str) -> Tuple[int, int]:
     except (AttributeError, ValueError):
         raise ToolError(
             f"Resolution {resolution!r} is not in the form WIDTHxHEIGHT, e.g. "
-            "\"1536x1024\". get_imaging_limits lists the preset resolutions."
+            '"1536x1024". get_imaging_limits lists the preset resolutions.'
         ) from None
     return res.width, res.height
 
@@ -272,6 +294,7 @@ def build_step(
     the ion beam). Settings the agent asked for (*explicit*) are always passed
     on, so pytribeam's own validation refuses a conflicting request.
     """
+
     def num(value):
         return None if value is None else float(value)
 
@@ -291,17 +314,23 @@ def build_step(
             "hfw_mm": num(s["hfw_mm"]),
             "working_dist_mm": num(s["working_dist_mm"]),
             # beam_angular_correction treats None as "off", so always fill.
-            "dynamic_focus": given("dynamic_focus", None) if on_ion else bool(s["dynamic_focus"]),
-            "tilt_correction": given("tilt_correction", None) if on_ion else bool(s["tilt_correction"]),
+            "dynamic_focus": given("dynamic_focus", None)
+            if on_ion
+            else bool(s["dynamic_focus"]),
+            "tilt_correction": given("tilt_correction", None)
+            if on_ion
+            else bool(s["tilt_correction"]),
         },
         "detector": {
             "type": s["detector"],
             "mode": s["detector_mode"],
-            "brightness": num(given("brightness", None) if auto_cb else s["brightness"]),
+            "brightness": num(
+                given("brightness", None) if auto_cb else s["brightness"]
+            ),
             "contrast": num(given("contrast", None) if auto_cb else s["contrast"]),
-            "auto_cb": dict(_FULL_FRAME_CB) if auto_cb else {
-                "left": None, "top": None, "width": None, "height": None
-            },
+            "auto_cb": dict(_FULL_FRAME_CB)
+            if auto_cb
+            else {"left": None, "top": None, "width": None, "height": None},
         },
         "scan": {
             "rotation_deg": num(s["rotation_deg"]),
@@ -316,6 +345,8 @@ def register(add, config, connection) -> None:
     """Register this module's tools."""
     states_dir, images_dir = config.states_dir, config.images_dir
     may_insert = config.max_tier >= INSERT_TIER
+    # None: every detector is allowed (no list set).
+    allowed = set(config.allowed_detectors) or None
     may_use_ion = config.max_tier >= ION_TIER
 
     def abandon_grab(path: Path):
@@ -330,6 +361,21 @@ def register(add, config, connection) -> None:
             release()
 
         return on_late_finish
+
+    def check_allowed(detector: str, named: bool) -> None:
+        """Refuse a detector not on the operator's allow-list.
+
+        Applies to the detector the agent named and to one carried over from
+        the current settings, so not naming a detector is no way round it.
+        """
+        if allowed is None or detector in allowed:
+            return
+        how = "" if named else " (currently selected, and no detector was given)"
+        raise ToolError(
+            f"{detector}{how} is not in this session's allowed detectors "
+            f"({', '.join(sorted(allowed))}). Choose one of those, or ask the "
+            "operator to allow it."
+        )
 
     def check_beam(beam: str) -> None:
         """Refuse the ion beam below its tier, before anything changes."""
@@ -391,7 +437,9 @@ def register(add, config, connection) -> None:
             if not (isinstance(exc, KeyError) or is_agent_error(exc)):
                 raise
             # KeyError's str() wraps its message in quotes; use the message itself.
-            message = (exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc))
+            message = (
+                exc.args[0] if isinstance(exc, KeyError) and exc.args else str(exc)
+            )
             message = str(message) or type(exc).__name__
             raise ToolError(f"Invalid imaging settings: {message}") from exc
 
@@ -417,6 +465,9 @@ def register(add, config, connection) -> None:
                     "the tier."
                 )
             inserted = detector_state != _INSERTED
+        # After the tier check, so a retractable detector below its tier gets
+        # the tier message: it needs both the tier and a place on the list.
+        check_allowed(merged["detector"], named=overrides.get("detector") is not None)
 
         return {
             "merged": merged,
@@ -478,19 +529,32 @@ def register(add, config, connection) -> None:
         """
         check_beam(beam)
         overrides = {
-            "voltage_kv": voltage_kv, "current_na": current_na, "hfw_mm": hfw_mm,
-            "working_dist_mm": working_dist_mm, "dynamic_focus": dynamic_focus,
-            "tilt_correction": tilt_correction, "detector": detector,
-            "detector_mode": detector_mode, "brightness": brightness,
-            "contrast": contrast, "rotation_deg": rotation_deg,
-            "dwell_us": dwell_us, "resolution": resolution,
+            "voltage_kv": voltage_kv,
+            "current_na": current_na,
+            "hfw_mm": hfw_mm,
+            "working_dist_mm": working_dist_mm,
+            "dynamic_focus": dynamic_focus,
+            "tilt_correction": tilt_correction,
+            "detector": detector,
+            "detector_mode": detector_mode,
+            "brightness": brightness,
+            "contrast": contrast,
+            "rotation_deg": rotation_deg,
+            "dwell_us": dwell_us,
+            "resolution": resolution,
         }
         before = snapshot(connection, states_dir, f"before prepare_imaging({beam})")
         with connection.use() as microscope, collect_warnings() as found:
             with agent_errors():
                 # auto_cb is the one scan prepare_imaging starts.
                 applied = plan(
-                    microscope, beam, overrides, auto_cb, 8, scans=auto_cb, confirm_long=confirm_long
+                    microscope,
+                    beam,
+                    overrides,
+                    auto_cb,
+                    8,
+                    scans=auto_cb,
+                    confirm_long=confirm_long,
                 )
                 _prepare(microscope, applied["settings"])
                 now = _current(microscope)
@@ -500,84 +564,47 @@ def register(add, config, connection) -> None:
             "settings": now,
             "auto_cb": auto_cb,
             "detector_inserted": applied["detector_inserted"],
-            "estimated_frame_s": round(frame_seconds(now["resolution"], now["dwell_us"]), 1),
+            "estimated_frame_s": round(
+                frame_seconds(now["resolution"], now["dwell_us"]), 1
+            ),
             "warnings": found,
             **acted(before, after),
         }
 
-    def collect_single_image(
-        beam: Beam,
-        ctx: Context,
-        voltage_kv: Optional[float] = None,
-        current_na: Optional[float] = None,
-        hfw_mm: Optional[float] = None,
-        working_dist_mm: Optional[float] = None,
-        dynamic_focus: Optional[bool] = None,
-        tilt_correction: Optional[bool] = None,
-        detector: Optional[str] = None,
-        detector_mode: Optional[str] = None,
-        brightness: Optional[float] = None,
-        contrast: Optional[float] = None,
-        auto_cb: bool = False,
-        rotation_deg: Optional[float] = None,
-        dwell_us: Optional[float] = None,
-        resolution: Optional[str] = None,
-        bit_depth: Literal[8, 16] = 8,
-        description: str = "",
-        confirm_long: bool = False,
-        preview: bool = True,
-        preview_px: int = 768,
-    ) -> List[Union[dict, Image]]:
-        """Take one image and save it to the project, applying settings first.
+    def take_image(
+        ctx: Optional[Context],
+        beam: str,
+        overrides: Dict[str, Any],
+        auto_cb: bool,
+        bit_depth: int,
+        description: str,
+        confirm_long: bool,
+        preview_px: Optional[int],
+        preview_format: str,
+        label: str,
+    ):
+        """Check, take, save, and record one image; the body of
+        ``collect_single_image``, shared with ``focus_series``.
 
-        Takes the same settings as ``prepare_imaging``, with the same rules,
-        guardrails, and side effects; arguments left out keep their current
-        values. The image is saved as ``images/iNNNN.tif`` with a record of
-        how it was taken; ``list_images`` and ``view_image`` show it later.
-
-        ION BEAM IMAGING REMOVES MATERIAL: the ion beam sputters every area
-        it scans, so it needs tier 5. Use the electron beam unless the ion
-        beam is needed.
-
-        Time: about width x height x dwell_us plus ~1 s. The estimate is
-        checked before anything changes. Frames over the server's limit
-        (``get_server_info``) are refused unless ``confirm_long`` is true,
-        which you should only pass when the user wants that frame; frames
-        over the hard limit are always refused. Progress is reported while
-        the frame acquires. If the call is cancelled, the frame still
-        finishes and is saved; the microscope stays busy until then.
-
-        Non-preset resolutions are always saved at 8 bits. Dynamic focus and
-        tilt correction are left as they were set, and reported.
-
-        Returns the image id, settings, ``pixel_size_nm``, timing, ``stats``,
-        and what changed; then, if ``preview``, the image itself (long edge
-        ``preview_px``, max 1568, never contrast-stretched). Use the picture
-        to see what is there, and ``stats`` to judge the settings:
-        ``clipped_high_frac`` or ``clipped_low_frac`` above about 0.01 means
-        lower or raise brightness/contrast; ``p1``-``p99`` spanning only a
-        small part of the range means raise contrast; for focus, compare
-        ``sharpness`` between images of the same area at the same settings
-        (higher is sharper; it means nothing on its own).
+        Returns ``(result, picture)``; *picture* is None when *preview_px* is
+        None. Every image goes through the same checks (tier, scan time,
+        guardrails, validation), records (before/after states, sidecar),
+        and fault rules, whichever tool took it.
         """
-        check_beam(beam)
-        overrides = {
-            "voltage_kv": voltage_kv, "current_na": current_na, "hfw_mm": hfw_mm,
-            "working_dist_mm": working_dist_mm, "dynamic_focus": dynamic_focus,
-            "tilt_correction": tilt_correction, "detector": detector,
-            "detector_mode": detector_mode, "brightness": brightness,
-            "contrast": contrast, "rotation_deg": rotation_deg,
-            "dwell_us": dwell_us, "resolution": resolution,
-        }
-
-        before = snapshot(connection, states_dir, f"before collect_single_image({beam})")
+        before = snapshot(connection, states_dir, f"before {label}({beam})")
         path = state.next_path(images_dir, "i", ".tif")
         path.parent.mkdir(parents=True, exist_ok=True)
 
         with connection.use() as microscope, collect_warnings() as found:
             with agent_errors():
                 applied = plan(
-                    microscope, beam, overrides, auto_cb, bit_depth, scans=True, confirm_long=confirm_long
+                    microscope,
+                    beam,
+                    overrides,
+                    auto_cb,
+                    bit_depth,
+                    scans=True,
+                    confirm_long=confirm_long,
                 )
                 merged, estimate_s = applied["merged"], applied["estimate_s"]
                 # pytribeam applies the settings, then grabs; allow for both.
@@ -605,17 +632,27 @@ def register(add, config, connection) -> None:
                 acquisition_s = time.monotonic() - start
                 now = _current(microscope)
                 stage = _stage_position(microscope)
-        after = snapshot(connection, states_dir, f"after collect_single_image({beam})")
+        after = snapshot(connection, states_dir, f"after {label}({beam})")
 
         width, height = parse_resolution(merged["resolution"])
+        preview = preview_px is not None
         try:
-            image_stats, info, picture = image_content(path, preview_px if preview else 16)
+            image_stats, info, picture = image_content(
+                path, preview_px if preview else 16, fmt=preview_format
+            )
         except Exception as exc:
             # The image is saved and valid as far as AutoScript is concerned;
             # report it rather than losing the record of it.
             log.exception("could not read back %s", path)
-            found.append(f"The image was saved but could not be read back for a preview: {exc}")
-            image_stats, info, picture, preview = {"bit_depth": bit_depth}, None, None, False
+            found.append(
+                f"The image was saved but could not be read back for a preview: {exc}"
+            )
+            image_stats, info, picture, preview = (
+                {"bit_depth": bit_depth},
+                None,
+                None,
+                False,
+            )
         saved_bits = image_stats["bit_depth"]
         # pytribeam already warns that a non-preset resolution is saved at 8
         # bits; only report a mismatch it did not explain.
@@ -636,6 +673,10 @@ def register(add, config, connection) -> None:
             "dwell_us": merged["dwell_us"],
             "hfw_mm": merged["hfw_mm"],
             "pixel_size_nm": round(merged["hfw_mm"] * 1e6 / width, 4),
+            # With the stage position (sidecar), these relate image directions
+            # and distances to the stage.
+            "rotation_deg": now["rotation_deg"],
+            "working_dist_mm": now["working_dist_mm"],
             "brightness": now["brightness"],
             "contrast": now["contrast"],
             "auto_cb": auto_cb,
@@ -651,18 +692,231 @@ def register(add, config, connection) -> None:
         _write_sidecar(path, result, stage)
         result["warnings"] = found
         result["preview"] = info if preview else None
-        return [result, picture] if preview else [result]
+        return result, (picture if preview else None)
+
+    def collect_single_image(
+        beam: Beam,
+        ctx: Context,
+        voltage_kv: Optional[float] = None,
+        current_na: Optional[float] = None,
+        hfw_mm: Optional[float] = None,
+        working_dist_mm: Optional[float] = None,
+        dynamic_focus: Optional[bool] = None,
+        tilt_correction: Optional[bool] = None,
+        detector: Optional[str] = None,
+        detector_mode: Optional[str] = None,
+        brightness: Optional[float] = None,
+        contrast: Optional[float] = None,
+        auto_cb: bool = False,
+        rotation_deg: Optional[float] = None,
+        dwell_us: Optional[float] = None,
+        resolution: Optional[str] = None,
+        bit_depth: Literal[8, 16] = 8,
+        description: str = "",
+        confirm_long: bool = False,
+        preview: bool = True,
+        preview_px: int = 512,
+        preview_format: Literal["jpeg", "png"] = "jpeg",
+    ) -> List[Union[dict, Image]]:
+        """Take one image and save it to the project, applying settings first.
+
+        Takes the same settings as ``prepare_imaging``, with the same rules,
+        guardrails, and side effects; arguments left out keep their current
+        values. The image is saved as ``images/iNNNN.tif`` with a record of
+        how it was taken; ``list_images`` and ``view_image`` show it later.
+
+        ION BEAM IMAGING REMOVES MATERIAL: the ion beam sputters every area
+        it scans, so it needs tier 5. Use the electron beam unless the ion
+        beam is needed.
+
+        Time: about width x height x dwell_us plus ~1 s. The estimate is
+        checked before anything changes. Frames over the server's limit
+        (``get_server_info``) are refused unless ``confirm_long`` is true,
+        which you should only pass when the user wants that frame; frames
+        over the hard limit are always refused. Progress is reported while
+        the frame acquires. If the call is cancelled, the frame still
+        finishes and is saved; the microscope stays busy until then.
+
+        Non-preset resolutions are always saved at 8 bits. Dynamic focus and
+        tilt correction are left as they were set, and reported.
+
+        Returns the image id, settings, ``pixel_size_nm``, timing, ``stats``,
+        and what changed; then, if ``preview``, a small picture of it (long
+        edge ``preview_px``, max 1568, JPEG unless ``preview_format="png"``,
+        never contrast-stretched). The full-resolution image is saved, not
+        returned.
+
+        Every picture stays in your context for the rest of the session, and
+        a long session can run out. Use ``stats`` to judge exposure, keep
+        ``preview_px`` small, and zoom with ``view_image(region=...)`` rather
+        than asking for a larger preview; pass ``preview=false`` when the
+        stats are enough. ``preview.bytes`` is the picture's size.
+
+        Use the picture to see what is there, and ``stats`` to judge the settings:
+        ``clipped_high_frac`` or ``clipped_low_frac`` above about 0.01 means
+        lower or raise brightness/contrast; ``p1``-``p99`` spanning only a
+        small part of the range means raise contrast. For focus, use
+        ``focus_series``, which scores a series of frames consistently;
+        there is no per-image focus score.
+        """
+        check_beam(beam)
+        overrides = {
+            "voltage_kv": voltage_kv,
+            "current_na": current_na,
+            "hfw_mm": hfw_mm,
+            "working_dist_mm": working_dist_mm,
+            "dynamic_focus": dynamic_focus,
+            "tilt_correction": tilt_correction,
+            "detector": detector,
+            "detector_mode": detector_mode,
+            "brightness": brightness,
+            "contrast": contrast,
+            "rotation_deg": rotation_deg,
+            "dwell_us": dwell_us,
+            "resolution": resolution,
+        }
+        result, picture = take_image(
+            ctx,
+            beam,
+            overrides,
+            auto_cb=auto_cb,
+            bit_depth=bit_depth,
+            description=description,
+            confirm_long=confirm_long,
+            preview_px=preview_px if preview else None,
+            preview_format=preview_format,
+            label="collect_single_image",
+        )
+        return [result, picture] if picture is not None else [result]
+
+    def focus_series(
+        ctx: Context,
+        working_dist_mm: List[float],
+        beam: Beam = "electron",
+        region: Optional[Dict[str, float]] = None,
+        resolution: str = "768x512",
+        dwell_us: float = 1.0,
+        keep_best: bool = False,
+        confirm_long: bool = False,
+    ) -> dict:
+        """Find the best focus by imaging at each working distance and scoring.
+
+        Takes one frame at each value in ``working_dist_mm`` (2 to 15 values,
+        in mm), all at ``resolution`` and ``dwell_us`` and otherwise the
+        current settings, and scores each with pytribeam's focus metric,
+        which is robust to shot noise. Returns the curve and the working
+        distance with the highest score. The score ranks frames within this
+        series only; it means nothing on its own.
+
+        ``region`` restricts scoring to part of the frame, as fractions 0-1
+        (``{"left", "top", "width", "height"}``), e.g. a feature with fine
+        detail: blank areas carry no focus information.
+
+        Each frame is a normal image: checked, saved as ``iNNNN.tif`` with a
+        record, and listed by ``list_images``, so any of them can be viewed
+        later. No pictures are returned, to save context; use ``view_image``
+        on the best one if you need to see it. The whole series is checked
+        against the time limits before the first frame. Afterwards the
+        working distance is put back where it started, unless ``keep_best``
+        is true, in which case it is left at the best value. If a frame
+        fails, the series stops and the starting working distance is put
+        back.
+
+        Scans the sample once per frame; with the ion beam each frame
+        removes material, so it needs tier 5. Temporary: pytribeam is getting
+        a true autofocus, which will replace this.
+        """
+        check_beam(beam)
+        values = [float(v) for v in working_dist_mm]
+        if not 2 <= len(values) <= MAX_FOCUS_FRAMES:
+            raise ToolError(
+                f"Give 2 to {MAX_FOCUS_FRAMES} working distances, got {len(values)}."
+            )
+        per_frame_s = frame_seconds(resolution, dwell_us) + SETTINGS_ALLOWANCE_S
+        check_frame_time(per_frame_s * len(values), config, confirm_long)
+        if region is not None:
+            try:
+                _images.check_region(region)  # refuse a bad region before any frame
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+
+        with connection.use() as microscope, agent_errors():
+            _select_beam(microscope, beam)
+            start_wd_mm = _current(microscope)["working_dist_mm"]
+
+        frames: List[Dict[str, Any]] = []
+        bin_px = None
+        try:
+            for i, wd in enumerate(values, 1):
+                result, _ = take_image(
+                    ctx,
+                    beam,
+                    {
+                        "working_dist_mm": wd,
+                        "resolution": resolution,
+                        "dwell_us": dwell_us,
+                    },
+                    auto_cb=False,
+                    bit_depth=8,
+                    description=f"focus_series {i}/{len(values)}: WD {wd} mm",
+                    confirm_long=True,  # the series as a whole was checked above
+                    preview_px=None,
+                    preview_format="jpeg",
+                    label="focus_series",
+                )
+                data, _bits = _images.load(Path(result["path"]))
+                shown, _ = _images.crop(data, region)
+                if bin_px is None:
+                    bin_px = _focus_bin(shown)  # one binning for the whole series
+                frames.append(
+                    {
+                        "working_dist_mm": wd,
+                        "focus": round(_focus_metric(shown, bin_px), 8),
+                        "image_id": result["image_id"],
+                    }
+                )
+        finally:
+            best = max(frames, key=lambda f: f["focus"]) if frames else None
+            complete = len(frames) == len(values)
+            restore_to = (
+                best["working_dist_mm"] if (keep_best and complete) else start_wd_mm
+            )
+            with connection.use() as microscope, agent_errors():
+                _set_working_distance(microscope, beam, restore_to)
+
+        best = max(frames, key=lambda f: f["focus"])
+        edge = best is frames[0] or best is frames[-1]
+        return {
+            "beam": beam,
+            "frames": frames,
+            "best_working_dist_mm": best["working_dist_mm"],
+            "best_image_id": best["image_id"],
+            "best_is_at_an_end": edge,
+            "note": (
+                "The best score is at an end of the range: the true focus may lie "
+                "beyond it. Extend the range on that side and repeat."
+                if edge
+                else "Scores rank these frames only; repeat with a finer step "
+                "around the best value if needed."
+            ),
+            "focus_bin_px": bin_px,
+            "working_dist_mm_now": restore_to,
+            "start_working_dist_mm": start_wd_mm,
+        }
 
     # Both scan the sample (auto_cb, or the image itself).
     add(prepare_imaging, destructive=True)
     add(collect_single_image, destructive=True)
+    add(focus_series, destructive=True)
 
 
 def _write_sidecar(path: Path, result: Dict[str, Any], stage) -> None:
     import datetime
 
     record = {
-        "recorded_at": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
+        "recorded_at": datetime.datetime.now()
+        .astimezone()
+        .isoformat(timespec="milliseconds"),
         "op_id": audit.current_op_id(),
         **{k: v for k, v in result.items() if k not in ("changes", "path")},
         "stage_position": stage,
@@ -730,7 +984,9 @@ def _acquire(
     deadline = start + grab_limit_s(estimate_s)
     thread.start()
     while True:
-        thread.join(timeout=max(0.0, min(PROGRESS_INTERVAL_S, deadline - time.monotonic())))
+        thread.join(
+            timeout=max(0.0, min(PROGRESS_INTERVAL_S, deadline - time.monotonic()))
+        )
         if not thread.is_alive():
             break
         if time.monotonic() >= deadline:

@@ -24,6 +24,13 @@ the current settings that matter for that quadrant:
   ``beams: {electron_beam: {horizontal_field_width: ...}}``.
 
 Values stay in SI units (m, rad, A, V, s). Read errors are omitted.
+
+The stage's ``current_position`` gains ``units`` and a ``note`` saying not to
+pass it to ``move_to_position``: it is in meters and radians, in whatever
+coordinate system is active, while moves take RAW mm and degrees. In the first
+hardware session an agent mixed the two (z 9.91 mm Specimen, Z 57.25 mm RAW).
+These labels are added to the condensed view only; the saved state is left as
+captured.
 """
 
 from __future__ import annotations
@@ -36,6 +43,12 @@ _BOUNDS_KEYS = frozenset({"limits", "available_values", "is_controllable"})
 
 _DROP = object()
 """Sentinel for a pruned node, since None is a legitimate value."""
+
+STAGE_POSITION_LABELS = {
+    "units": "m, rad",
+    "note": "Not for move_to_position, which takes RAW mm and degrees: use "
+    "get_stage_position for those.",
+}
 
 
 def active_device(state: Dict[str, Any]) -> Optional[str]:
@@ -110,6 +123,9 @@ def condense(state: Dict[str, Any]) -> Dict[str, Any]:
 
     # Lead with imaging: it says which quadrant and beam the rest describes.
     pruned = _prune(tree)
+    position = pruned.get("specimen", {}).get("stage", {}).get("current_position")
+    if isinstance(position, dict):
+        position.update(STAGE_POSITION_LABELS)
     if "imaging" in pruned:
         out["imaging"] = pruned.pop("imaging")
     out.update(pruned)

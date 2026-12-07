@@ -5,7 +5,9 @@ hardware session (`TESTING_TAKEAWAYS.txt`). The server is a wrapper on
 pytribeam: where a fix belongs in pytribeam itself, it is in the core plan,
 `PLAN_CORE.md` (items C1 to C7), on its own branch, and the MCP item here only
 uses it. Items marked **waits for Cn** should not start until that core item
-is merged into `mcp`.
+is merged into `mcp`. C1 and C2 are on hold until `external_oem_support`
+merges into `dev` (see `PLAN_CORE.md`), so M3 and M4 wait longer; the items
+that wait for nothing (M1, M2, M5, M6, M10) can go first.
 
 The README's rules apply to every item: see "How to add a tool" (wrapper,
 not reimplementation; honest annotations; every scan time-limited; fail
@@ -30,6 +32,20 @@ wrapper, and simulator tests).
 - **To move to the core branch:** the `DetectorType` additions in `types.py`
   (see `PLAN_CORE.md`, "Before starting").
 
+## Status (2026-12-02)
+
+Done on `mcp`, uncommitted, with detached tests: **M1** (JPEG previews,
+smaller defaults, `preview.bytes`, client auto-compact note; the audit-log
+check of the original session in step 1 is not done), **M2** (readable
+unexpected errors with the token redacted; startup self-check reported by
+`ping` and `get_server_info`), **M5** (`record_finding`, `list_findings`,
+`notes.jsonl`), **M6** (unit labels on stage positions; scan rotation and
+working distance in image records), **M10** (allowed detectors), **M7**
+(`list_detectors`, using C5's descriptions), **M8** (per-image `sharpness`
+removed from `stats`; `focus_series`, using C6's metric with one binning per
+series; temporary, until the core autofocus on the `UCSB` branch lands).
+Waiting: M3, M4 (C1, C2, on hold), M9 (after the next session).
+
 ## Summary
 
 | Item | What | Priority | Waits for |
@@ -43,6 +59,7 @@ wrapper, and simulator tests).
 | M7 | `list_detectors`: what the tool has and what each is for | P2 | C5 |
 | M8 | Core focus metric, and a `focus_series` tool until autofocus exists | P2 | C6 |
 | M9 | Update the hardware test notes and session checklist | P2 | after the next session |
+| M10 | Operator allow-list of detectors | P1 | none (tests easier after C1) |
 
 Deferred, not planned: software rotation/flipping of saved images, a
 pixel-to-stage transform with "centre the feature at pixel (x, y)", and
@@ -296,3 +313,59 @@ with fake frames blurred by distance from a chosen focus, the tool finds it.
     before its first move, or uses the instructions' summary correctly;
   - previews stay small, and the session's context use is reasonable (M1);
   - a finding recorded in one session is listed in the next (M5).
+
+## M10. Operator allow-list of detectors
+
+**Problem.** The tier says what *kind* of effect the agent may cause, but not
+which hardware. An operator running an unattended session may want, for
+example, ETD and T1 but not a retractable backscatter detector, or not a
+detector that is fragile or reserved for another experiment. This is the first
+piece of the operator-set envelope (frame time, stage region, beam limits,
+budgets) proposed instead of per-call approval.
+
+**Setting.** `PYTRIBEAM_MCP_ALLOWED_DETECTORS`, a comma-separated list of
+`DetectorType` values (e.g. `ETD,TLD,CBS`), and the repeatable
+`--allowed-detector` flag, following the `HTTP_ALLOWED_HOSTS` pattern in
+`config.py`. Set at startup; the agent cannot change it.
+
+- **Unset means all detectors are allowed**, subject to the tier, so existing
+  setups keep working. An empty value counts as unset, as for every setting.
+- **An unknown name fails at startup**: `ServerConfig` checks each name
+  against `tbt.DetectorType` and raises, listing the valid values. That needs
+  `pytribeam.types`, which imports AutoScript; importing it does not connect,
+  so this is fine. Do the check in `from_args`/`__post_init__`, so the error
+  appears as a clean CLI error.
+- `get_server_info` reports the list (or `"all"`), so the agent knows the
+  envelope up front.
+
+**Where it applies.**
+
+- **Listing and probing are not restricted.** `get_available_*` and
+  `list_detectors` (M7) still report every detector the microscope has, and
+  each entry gains `allowed: true/false`. The agent can see a detector exists
+  and that it is not allowed, rather than wondering why it is missing.
+- **Using a detector is.** `prepare_imaging` and `collect_single_image` refuse
+  a detector not on the list, before anything changes, with: "<detector> is
+  not in this session's allowed detectors (<list>); ask the operator to allow
+  it." This includes the detector *carried over* from the current settings
+  when the agent did not name one: an agent that never names a detector must
+  not image with a disallowed one just because it was selected.
+- `set_detector` (M3) refuses a disallowed detector too, so the agent cannot
+  leave the microscope on one.
+- **Retractable detectors need both.** A retractable detector needs tier 4
+  *and* a place on the list. Neither one alone is enough. Check the tier
+  first, so a tier 3 session gets the tier message rather than an allow-list
+  one.
+- **Not affected:** `move_to_position`'s `retract_all_devices`. Retracting
+  every insertable detector before a move is a safety step, and it must cover
+  disallowed detectors too.
+
+**Done when.** Config tests: unset means all, an empty value means all, a bad
+name fails at startup with the valid names, and flag and environment variable
+precedence follows the other settings. Detached tool tests:
+
+- a disallowed detector is listed with `allowed: false`;
+- imaging with it is refused, by name and when carried over;
+- a retractable detector at tier 4 is refused unless it is also listed;
+- at tier 3 the tier message comes first;
+- `move_to_position` still retracts disallowed detectors.

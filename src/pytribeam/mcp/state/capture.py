@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 import autoscript_sdb_microscope_client.structures as as_structs
 
 from pytribeam import types as tbt
+from pytribeam.image import read_beam_device, read_view, set_view
 from pytribeam.mcp.state import SCHEMA_VERSION
 
 SUBSYSTEMS = (
@@ -48,8 +49,6 @@ SIGNIFICANT_FIGURES = 12
 This strips binary representation noise (``6.399999999999999e-09`` becomes
 ``6.4e-09``) while keeping far more precision than any reading carries.
 """
-
-QUADS = (1, 2, 3, 4)
 
 _LEAF_TYPES = (Enum, bool, int, float, str, bytes, list, tuple, dict)
 
@@ -155,16 +154,15 @@ def _capture_imaging(
     skipped if the original view cannot be read, since it could not then be
     restored.
     """
-    imaging = microscope.imaging
     try:
-        original_view = imaging.get_active_view()
-        values["imaging.active_view"] = original_view
+        original_view = read_view(microscope=microscope)
+        values["imaging.active_view"] = original_view.value
     except Exception as error:
         errors["imaging.active_view"] = _describe(error)
         return
 
     try:
-        values["imaging.active_device"] = tbt.Device(imaging.get_active_device()).name
+        values["imaging.active_device"] = read_beam_device(microscope=microscope).name
     except Exception as error:
         errors["imaging.active_device"] = _describe(error)
 
@@ -172,16 +170,16 @@ def _capture_imaging(
         return
 
     try:
-        for quad in QUADS:
-            path = f"imaging.quad{quad}.active_device"
+        for quad in tbt.ViewQuad:
+            path = f"imaging.quad{quad.value}.active_device"
             try:
-                imaging.set_active_view(quad)
-                values[path] = tbt.Device(imaging.get_active_device()).name
+                set_view(microscope=microscope, quad=quad)
+                values[path] = read_beam_device(microscope=microscope).name
             except Exception as error:
                 errors[path] = _describe(error)
     finally:
         try:
-            imaging.set_active_view(original_view)
+            set_view(microscope=microscope, quad=original_view)
         except Exception as error:
             errors["imaging.restore_active_view"] = _describe(error)
 
