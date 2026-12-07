@@ -271,6 +271,7 @@ All tools go in the `capabilities/` directory, in a module corresponding to thei
 # Example capability module at tier 0.
 TIER = 0
 
+
 # Register the tools provided by this module.
 def register(add, config, connection):
     """Register the tools provided by this module."""
@@ -824,7 +825,10 @@ fully testable without AutoScript.
   shift (`>> 8`), never by stretching each image to fill the range. A
   stretched preview would hide exactly the problems the agent is looking for:
   a dark, washed-out, or clipped image would look fine. State the mapping in
-  `preview.mapping`.
+  `preview.mapping`. `view_image(stretch="percentile")` is the one opt-in
+  exception: it maps the region's 1st–99th percentiles to 0–255, for seeing
+  weak contrast, and says so in `preview.mapping` with the range in
+  `preview.stretch`. Statistics are never stretched.
 - **Statistics** (`stats`), computed on the full-resolution image, not the
   preview, in the image's own bit depth:
   - `min`, `max`, `mean`, `std`, and the 1st, 50th and 99th percentiles;

@@ -6,10 +6,11 @@ Image Previews and Statistics
 Turns a saved microscope image into what the agent sees: a small PNG preview
 and a few numbers that judge it better than the eye can.
 
-The preview is never contrast-stretched. 16-bit images are mapped to 8 bits by
-a fixed shift, so a dark, washed-out, or clipped image looks that way to the
-agent too; stretching each image to fill the range would hide exactly the
-problems it is looking for.
+By default the preview is not contrast-stretched. 16-bit images are mapped to
+8 bits by a fixed shift, so a dark, washed-out, or clipped image looks that way
+to the agent too; stretching each image to fill the range would hide exactly
+the problems it is looking for. A percentile stretch can be asked for, to see
+weak contrast; the preview info then says so and gives the range used.
 
 Only numpy and Pillow are used, so everything here works without AutoScript.
 """
@@ -206,11 +207,41 @@ def crop(
     }
 
 
-def to_8bit(data: np.ndarray, bits: int) -> Tuple[np.ndarray, str]:
-    """Map to 8 bits by a fixed shift, never stretching. Returns the mapping used."""
+STRETCH_PERCENTILES = (1.0, 99.0)
+
+
+def to_8bit(
+    data: np.ndarray, bits: int, stretch: str = "none"
+) -> Tuple[np.ndarray, str, Optional[Dict[str, float]]]:
+    """Map to 8 bits. Returns the pixels, the mapping used, and the stretch
+    range (None if not stretched).
+
+    ``stretch="none"`` uses a fixed shift. ``"percentile"`` maps the
+    :data:`STRETCH_PERCENTILES` of *data* to 0 and 255, clipping beyond them;
+    the range is in the image's own units. An image with no spread between
+    them (e.g. uniform) is not stretched.
+    """
+    if stretch not in ("none", "percentile"):
+        raise ValueError(f'Unknown stretch "{stretch}": use "none" or "percentile".')
+    if stretch == "percentile":
+        sample = data[::2, ::2] if data.size > STATS_SUBSAMPLE_PIXELS else data
+        low, high = (float(v) for v in np.percentile(sample, STRETCH_PERCENTILES))
+        if high > low:
+            scaled = (data.astype(np.float32) - low) * (255.0 / (high - low))
+            pixels = np.clip(np.rint(scaled), 0, 255).astype(np.uint8)
+            mapping = (
+                f"CONTRAST-STRETCHED: p{STRETCH_PERCENTILES[0]:g}-"
+                f"p{STRETCH_PERCENTILES[1]:g} ({low:g}-{high:g}) mapped to 0-255; "
+                "brightness here says nothing about exposure, use stats"
+            )
+            return pixels, mapping, {"low": low, "high": high}
     if bits == 8:
-        return data.astype(np.uint8), "identity (8-bit)"
-    return (data >> 8).astype(np.uint8), "16-bit value >> 8, no contrast stretch"
+        return data.astype(np.uint8), "identity (8-bit), no contrast stretch", None
+    return (
+        (data >> 8).astype(np.uint8),
+        "16-bit value >> 8, no contrast stretch",
+        None,
+    )
 
 
 def _grid_labels(n: int) -> List[str]:
@@ -229,12 +260,15 @@ def preview(
     origin: Tuple[int, int] = (0, 0),
     grid_cells: int = 8,
     fmt: str = "jpeg",
+    stretch: str = "none",
 ) -> Tuple[bytes, Dict[str, Any]]:
     """Encode *data* as a JPEG (or PNG) whose long edge is at most *max_px*.
 
-    Both formats use the same fixed 8-bit mapping; JPEG changes only the
-    encoding, never the intensities' scale. ``info["bytes"]`` is the encoded
-    size, so a caller can see what each preview costs.
+    Both formats use the same 8-bit mapping (see :func:`to_8bit`; *stretch*
+    chooses it, and ``info["stretch"]`` gives the range if stretched); JPEG
+    changes only the encoding, never the intensities' scale.
+    ``info["bytes"]`` is the encoded size, so a caller can see what each
+    preview costs.
 
     *origin* is where *data* sits in the full image (for a crop), so grid cell
     bounds are reported in full-image pixels. With *grid*, the long edge gets
@@ -246,7 +280,7 @@ def preview(
     scale = min(1.0, max_px / max(width, height))
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
 
-    pixels, mapping = to_8bit(data, bits)
+    pixels, mapping, stretched = to_8bit(data, bits, stretch)
     img = PILImage.fromarray(pixels)  # uint8 2-D -> mode "L"
     if scale < 1.0:
         img = img.resize(size, PILImage.LANCZOS)
@@ -256,6 +290,7 @@ def preview(
         "height": size[1],
         "scale": round(size[0] / width, 6),
         "mapping": mapping,
+        "stretch": stretched,
     }
 
     if grid:

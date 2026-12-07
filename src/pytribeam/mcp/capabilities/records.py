@@ -91,16 +91,24 @@ def image_content(
     region: Optional[Dict[str, float]] = None,
     grid: bool = False,
     fmt: str = "jpeg",
+    stretch: str = "none",
 ) -> tuple:
     """Load *path* and return ``(stats, preview_info, Image)``.
 
     Statistics are for the region shown (the whole image if *region* is None),
-    at full resolution. *fmt* is the preview encoding, "jpeg" or "png".
+    at full resolution, and never affected by *stretch*. *fmt* is the preview
+    encoding, "jpeg" or "png"; *stretch* is "none" or "percentile".
     """
     data, bits = _images.load(path)
     shown, bounds = _images.crop(data, region)
     encoded, info = _images.preview(
-        shown, bits, max_px, grid=grid, origin=(bounds["left"], bounds["top"]), fmt=fmt
+        shown,
+        bits,
+        max_px,
+        grid=grid,
+        origin=(bounds["left"], bounds["top"]),
+        fmt=fmt,
+        stretch=stretch,
     )
     info["region_px"] = bounds
     info["full_size"] = {"width": data.shape[1], "height": data.shape[0]}
@@ -257,6 +265,7 @@ def register(add, config, connection) -> None:
         max_px: int = 768,
         grid: bool = False,
         preview_format: Literal["jpeg", "png"] = "jpeg",
+        stretch: Literal["none", "percentile"] = "none",
     ) -> List[Union[dict, Image]]:
         """Show a saved image, or part of it, without taking a new one.
 
@@ -277,15 +286,23 @@ def register(add, config, connection) -> None:
         cell's bounds in full-image pixels, so you can name a location
         ("the particle in C4") or turn it into a ``region``.
 
+        By default the picture is not contrast-stretched: a dark or
+        washed-out image looks that way, which is how to judge exposure.
+        ``stretch="percentile"`` maps the region's 1st-99th percentile range
+        to black-white, to see weak contrast (grains, phases, faint
+        features); combine it with ``region`` to stretch only the area of
+        interest. A stretched picture says nothing about exposure: judge that
+        from ``stats``, which are never stretched. ``preview.mapping`` says
+        which mapping was used, and ``preview.stretch`` gives the range.
+
         Returns the image's record, ``stats`` for the region shown (see
-        ``collect_single_image``), and the picture. The picture is never
-        contrast-stretched: a dark or washed-out image looks that way. Reads
-        files only; touches no hardware.
+        ``collect_single_image``), and the picture. Reads files only; touches
+        no hardware.
         """
         path = locate(image_id)
         try:
             image_stats, info, picture = image_content(
-                path, max_px, region, grid, fmt=preview_format
+                path, max_px, region, grid, fmt=preview_format, stretch=stretch
             )
         except ValueError as exc:
             raise ToolError(str(exc)) from exc

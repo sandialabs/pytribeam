@@ -125,6 +125,10 @@ view_image can zoom into a region of a saved image at full resolution, and \
 its grid names locations. Keep previews only as large as the question needs.
 - When searching for something, bring the best candidate to a clear, \
 well-focused image at a useful magnification before surveying more widely.
+- Every scan contaminates the area it covers, most at high magnification: \
+the dark rectangles show in later images. Survey and map at low \
+magnification on fresh areas first, keep high magnification for last, and \
+do not plan to image again where you have worked at high magnification.
 - Do not set a feature aside on first impression. If a search stalls, \
 revisit what you dismissed and state the assumptions you made.
 - If the goal is ambiguous, ask the user early rather than after a long survey.

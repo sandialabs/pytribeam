@@ -511,6 +511,11 @@ def register(add, config, connection) -> None:
         currents are discrete: pick one from ``get_imaging_limits``; others
         are matched within 5% or refused.
 
+        After a voltage change, refocus (``focus_series``) and re-find the
+        feature: the focus and the image position shift (by a few um), and
+        other column settings, such as the source tilt, may change with the
+        voltage.
+
         ``auto_cb`` runs auto contrast/brightness over the whole frame and
         reports the values it chose; it cannot be combined with
         ``brightness``/``contrast``. It scans the sample, so it is checked
@@ -743,8 +748,9 @@ def register(add, config, connection) -> None:
         Returns the image id, settings, ``pixel_size_nm``, timing, ``stats``,
         and what changed; then, if ``preview``, a small picture of it (long
         edge ``preview_px``, max 1568, JPEG unless ``preview_format="png"``,
-        never contrast-stretched). The full-resolution image is saved, not
-        returned.
+        not contrast-stretched; for weak contrast, use
+        ``view_image(stretch="percentile")``). The full-resolution image is
+        saved, not returned.
 
         Every picture stays in your context for the rest of the session, and
         a long session can run out. Use ``stats`` to judge exposure, keep
@@ -758,6 +764,14 @@ def register(add, config, connection) -> None:
         small part of the range means raise contrast. For focus, use
         ``focus_series``, which scores a series of frames consistently;
         there is no per-image focus score.
+
+        Brightness and contrast can be very steep on some detectors (a change
+        of 0.01 can take an image from black to saturated), and auto C/B can
+        clip. To find them, iterate with small, fast frames (e.g. 768x512 at
+        1 us, ``preview=false``), judging each from ``stats`` and changing one
+        value by about 0.005-0.01 at a time. Record values that work with
+        ``record_finding``: they depend on detector, voltage, current, and
+        sample.
         """
         check_beam(beam)
         overrides = {
@@ -821,6 +835,13 @@ def register(add, config, connection) -> None:
         is true, in which case it is left at the best value. If a frame
         fails, the series stops and the starting working distance is put
         back.
+
+        Frames are taken in the order given, all on the same area, so dose
+        (contamination, charging) builds up through the series. A score that
+        rises or falls steadily from one end may come from dose rather than
+        focus: to check, repeat the series in the reverse order. If
+        ``best_is_at_an_end`` is true, the best focus may lie beyond the
+        range; extend it on that side.
 
         Scans the sample once per frame; with the ion beam each frame
         removes material, so it needs tier 5. Temporary: pytribeam is getting

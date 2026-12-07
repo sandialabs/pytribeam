@@ -525,3 +525,66 @@ async def test_list_findings_limit_and_empty(server):
     assert empty == {"total": 0, "findings": []}
     assert last_two["total"] == 5
     assert [f["text"] for f in last_two["findings"]] == ["finding 3", "finding 4"]
+
+
+# --- opt-in percentile stretch ---------------------------------------------------
+def test_percentile_stretch_fills_the_range_and_says_so():
+    """A dim 16-bit image is stretched only when asked, and labelled."""
+    data = np.linspace(1000, 4000, 64 * 64).reshape(64, 64).astype(np.uint16)
+    encoded, info = _images.preview(
+        data, 16, max_px=64, fmt="png", stretch="percentile"
+    )
+    pixels = _decode(encoded)
+    assert pixels.min() == 0 and pixels.max() == 255
+    assert info["mapping"].startswith("CONTRAST-STRETCHED")
+    low, high = np.percentile(data, _images.STRETCH_PERCENTILES)
+    assert info["stretch"] == {"low": pytest.approx(low), "high": pytest.approx(high)}
+
+
+def test_percentile_stretch_clips_outliers():
+    data = np.full((64, 64), 100, np.uint8)
+    data[:32] = 120
+    data[0, 0], data[-1, -1] = 0, 255  # single hot and cold pixels
+    pixels, _, stretched = _images.to_8bit(data, 8, "percentile")
+    assert stretched == {"low": 100.0, "high": 120.0}
+    assert set(np.unique(pixels)) == {0, 255}
+
+
+def test_uniform_image_is_not_stretched():
+    pixels, mapping, stretched = _images.to_8bit(
+        np.full((8, 8), 7, np.uint8), 8, "percentile"
+    )
+    assert stretched is None and "no contrast stretch" in mapping
+    assert (pixels == 7).all()
+
+
+def test_default_is_no_stretch():
+    _, info = _images.preview(np.zeros((8, 8), np.uint8), 8, max_px=8)
+    assert info["stretch"] is None and "no contrast stretch" in info["mapping"]
+
+
+def test_unknown_stretch_is_refused():
+    with pytest.raises(ValueError, match="Unknown stretch"):
+        _images.to_8bit(np.zeros((8, 8), np.uint8), 8, "clahe")
+
+
+@pytest.mark.anyio
+async def test_view_image_stretch_leaves_stats_alone(server):
+    region = {"left": 0.0, "top": 0.0, "width": 0.5, "height": 0.5}
+    async with Client(server) as client:
+        plain = await _call(
+            client, "view_image", {"image_id": "i0001", "region": region}
+        )
+        stretched = await _call(
+            client,
+            "view_image",
+            {"image_id": "i0001", "region": region, "stretch": "percentile"},
+        )
+    plain_record = json.loads(plain.content[0].text)
+    record = json.loads(stretched.content[0].text)
+    assert record["stats"] == plain_record["stats"]  # stats never stretched
+    assert plain_record["preview"]["stretch"] is None
+    assert record["preview"]["stretch"] == {"low": 10.0, "high": 110.0}
+    assert record["preview"]["mapping"].startswith("CONTRAST-STRETCHED")
+    pixels = _decode(base64.b64decode(stretched.content[1].data))
+    assert pixels.min() < 10 and pixels.max() > 245  # JPEG may ring a little
