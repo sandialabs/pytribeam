@@ -153,14 +153,16 @@ import pytribeam.utilities as ut
 
 
 class RestoreError(RuntimeError):
-    """The device, detector type, or detector mode could not be restored after a
-    temporary change, so the microscope UI may not be as it was."""
+    """The device, detector type, detector mode, or (if asked for) detector
+    brightness and contrast could not be restored after a temporary change, so
+    the microscope UI may not be as it was."""
 
 
 @contextlib.contextmanager
 def detector_settings_restored(
     microscope: tbt.Microscope,
     device: Optional[tbt.Device] = None,
+    brightness_contrast: bool = False,
 ) -> Iterator[tbt.DetectorType]:
     """
     Temporarily switch the active device, and restore the device, detector type,
@@ -175,6 +177,7 @@ def detector_settings_restored(
 
     - `microscope` (`tbt.Microscope`): The microscope object to use.
     - `device` (`tbt.Device, optional`): The device to switch to while probing. If None, the active device is used.
+    - `brightness_contrast` (`bool, optional`): Also restore the detector brightness and contrast, after the detector type and mode (default False). Skipped if the starting detector has none to read.
 
     ## Yields
 
@@ -190,6 +193,15 @@ def detector_settings_restored(
     set_beam_device(microscope, device)
     original_detector_type = tbt.DetectorType(microscope.detector.type.value)
     original_detector_mode = tbt.DetectorMode(microscope.detector.mode.value)
+    original_brightness_contrast = None
+    if brightness_contrast:
+        try:
+            original_brightness_contrast = (
+                microscope.detector.brightness.value,
+                microscope.detector.contrast.value,
+            )
+        except Exception:
+            pass  # e.g. a camera: nothing to restore
     block_raised = True
     try:
         yield original_detector_type
@@ -204,8 +216,17 @@ def detector_settings_restored(
                 "detector mode",
                 lambda: detector_mode(microscope, original_detector_mode),
             ),
-            ("device", lambda: set_beam_device(microscope, original_device)),
         )
+        if original_brightness_contrast is not None:
+            brightness, contrast = original_brightness_contrast
+            steps += (
+                (
+                    "detector brightness",
+                    lambda: detector_brightness(microscope, brightness),
+                ),
+                ("detector contrast", lambda: detector_contrast(microscope, contrast)),
+            )
+        steps += (("device", lambda: set_beam_device(microscope, original_device)),)
         failed = []
         for name, step in steps:
             try:
