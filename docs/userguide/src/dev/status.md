@@ -179,7 +179,7 @@ Baseline claims carried from the code, not re-measured:
 
 1. The user runs the simulated tier and commits the axis-aware face change and the `Y±` stage move (decisions 42 to 44).
 1b. After hardware checks 3 and 8 pass: Block 9, one home for the advance-to-displacement math. Move the Z move (and its pre-tilt Y part) from `stage.target_position` into `advance`, next to `y_move_um`, so stage moves, FIB pattern offsets, and EBSD box shifts share it. Regression numbers to keep: slice 11, 2 µm, 30° pre-tilt, `fsl_mill` gives Y 1.99 mm and Z 3.01732 mm. Until then the Z math has two homes, which is known duplication.
-1c. Deferred (decision 45): the signed `pre_tilt_deg` with a reference R. The guide comes first, after the hardware checks. Plan (2026-12-06), in build order:
+1c. Deferred (decision 45): the signed `pre_tilt_deg` with a reference R. The guide comes first, after the hardware checks. Footprint today: `rotation_side` appears in 5 source modules (`stage` 18 lines, `advance` 19, `factory` 9, `check` 7, `types` 4) plus the GUI lookup. Plan (2026-12-06), in build order:
    1. **Consistency check first, no YAML change.** At validation, group the steps by `r_deg` within `stage_angular_tol_deg`. Steps at the same R must share a `rotation_side`. Steps 180° apart must have opposite sides. Any other R difference is an error for `Z` with a pre-tilt. This catches open question 19 today, and it is the rule the reference R enforces later. It can ship as a warning first, to avoid breaking existing files.
    2. **Guide spec.** A general key for the reference R (name to choose, for example `pre_tilt_reference_r_deg`), and a signed `pre_tilt_deg` measured at that R. Each step's $s$ is $+1$ at the reference and $-1$ at the reference plus 180°. Write the sign convention once, on the general page and the reference-frame page.
    3. **Code.** One function in `advance` maps (`r_deg`, reference R, tolerance) to $s$, next to `rotation_side_sign`. `stage.rotation_side_sign` and `face_geometry` take $s$ from it. The verified +Z math in `stage.target_position` keeps its numbers; a regression test asserts slice 11, 2 µm, 30°, `fsl_mill`: Y 1.99 mm, Z 3.01732 mm.
@@ -188,7 +188,22 @@ Baseline claims carried from the code, not re-measured:
    6. **Hardware.** Re-run check 3 (the +Z path) and check 10 (face tracking) with a file that uses the reference R. The numbers must equal the `rotation_side` run.
 2. The user runs the hardware checks on [the Hardware Checks page](hardware_checks.md) (10 checks) and pastes back the outputs. The first four settle open questions 3, 8, and 9 and the +Z regression.
 3. *Done 2026-12-06:* cut-face tracking rebuilt to decision 53. Next: the simulated tier, then hardware checks 7b and 10. Then a logging guide page (requested 2026-12-06), the GUI key list, and the rotation-side reference plan.
-4. Block 7: GUI configurator entries for the 1.3 keys, in the parsing style the repo uses today (decision 24).
+4. Block 7: GUI configurator entries for the 1.3 keys, in the parsing style the repo uses today (decision 24). Key list (2026-12-06), from `GUI/config_ui/lookup.py` against the 1.3 parsers. The configurator writes `max(VERSIONS)` (1.3) today, so every key below is missing from files it saves, and the defaults apply.
+   - **Edit, general:**
+     - `sectioning_axis`: the menu offers `X`, `Y`, `Z` and is disabled. The code accepts `Z`, `Y+`, `Y-` (decision 42), so the menu needs those three values, enabled.
+     - `pre_tilt_deg`: the help text says "pre-tilt sample holder"; it needs the glancing-angle convention and the 0.0 rule for `Y±`.
+   - **Add, general:**
+     - `stage_update_mode`: menu `every_slice` (default), `never`. `interval` stays hidden, because validation rejects it.
+     - `stage_update_interval_um`: hidden until `interval` is built.
+   - **Add, every step's `step_general`:**
+     - `track_cut_face` (bool): shown for image, EBSD, and EDS steps with the electron beam. Leave it unset to get the default (true).
+     - `alignment` block, 12 keys: `enabled`, `reference_image_path`, `reference_patch_path` (file pickers), `match_threshold`, `max_pixel_shift`, `max_iterations`, `max_beam_shift_um` (null = physical limit), `max_residual_for_pattern_shift_um`, `use_beam_shift`, `use_pattern_shift` (fib steps only), `save_debug_images`, `debug_dir`. Shown for image, fib, EBSD, and EDS steps. The configurator already has a "Take FIB alignment image" menu item that can fill the two paths.
+     - `autofocus` block: `enabled`, `method` (menu: `sobel_bounded`), then the method's 8 keys: `wd_guess` (menu), `search_range_mm`, `resolution_width_px` (menu: 768, 1536, 3072, 6144), `hfw_mm`, `dwell_us`, `tolerance_um`, `max_iterations`, `save_frames`. Shown for image, EBSD, and EDS steps, not fib.
+   - **Add, fib step `mill.pattern`:**
+     - `advance` block: `axis` (menu `x`, `y`), `sign` (menu 1, -1). Required with `never`; rejected for `selected_area` patterns.
+   - **Fix while there:** `ebsd_lut` adds `edax_settings.scan_box` twice (`lookup.py:1114-1115`). `common_lut` is constructed as `LUT("stage")` (`lookup.py:572`), which looks like a copy-paste name.
+   - **Cross-field rules the configurator should show, not enforce** (validation enforces them): `pattern.advance` required with `never`; `track_cut_face` only on electron-beam image/EBSD/EDS steps; autofocus not on fib steps; `use_pattern_shift` only on fib steps.
+   - Unchanged keys: every other general, step, image, laser, fib, EBSD/EDS, and custom key already has an entry.
 5. A hardware session runs the check list. Each finding goes into the results section.
 6. Pre-1.0 cleanup (below). It includes the module-docstring item (11).
 
@@ -314,3 +329,4 @@ How to stage this cleanup is still open. It needs its own discussion.
   Follow-up (user): `save_frames` saves the AutoScript image object with its own `save`, so each frame keeps the microscope metadata, as `image.collect_single_image` does. `frame_at_wd` now returns the image object, and the score reads `.data`. A mutation that writes the pixels through PIL instead fails 1 test.
   Code rewritten to decision 53 in the same session, after the user approved the guide. Detached: 373 passed (6 files). Under the stub: 28 tests of the cut-face hook, the WD log, autofocus apply, and `factory.cut_face_settings` pass; 9 `TestTrackCutFace`/`TestConfigVersion13` tests need the simulator microscope. Mutations N1 to N14 (box sign, $1/\cos$ for $\cos$, box without tilt correction, $\alpha$ sign, previous guess, frame numbering, negative-angle box, opt-out, hidden face, mm conversion, box not applied, hook order, log skipped, read-back) each failed 1 to 12 tests. `ruff check` counts per touched file equal HEAD. Not covered: the simulator, the microscope, EDAX, real samples.
   Recorded for pre-1.0: auto contrast and brightness as a static guess plus ACB on top (cleanup item 12).
+- 2026-12-06 (after the cut-face commit): new guide page `logging/README.md` (Experiment Log): file layout, the 12 datasets with columns, units, and when each is written, and an `h5py` example. Linked from SUMMARY and from the general, step general, image, laser, and EBSD/EDS pages. Link check: 0 problems. Wrote the Block 7 GUI key list (path forward 4) and sized the decision 45 footprint (path forward 1c). No code change.

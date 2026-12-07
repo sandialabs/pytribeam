@@ -7,3 +7,5 @@ Automation for the insertion and removal of these detectors, as well as starting
 The only difference in settings from a standard **Image** step type applies specifically to **EBSD** type steps, which have one additional parameter:
 
 - **concurrent_EDS** (*bool*): `True` or `False` flag needed to ensure we insert and retract both detectors if requested. For concurrent EDS with EBSD, both sets of scan parameters must be defined first by the user.
+
+Each slice, EBSD and EDS steps log the specimen current before the map. EBSD steps with **EBSD_OEM: EDAX** also log the camera saturation before the map and the map's average confidence index after it. See the [experiment log](../../../logging/index.html#specimen-current).

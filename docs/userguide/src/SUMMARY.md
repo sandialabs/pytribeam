@@ -18,6 +18,7 @@
         - [EBSD and EDS Settings](config_file/steps/ebsd_eds/README.md)
         - [Custom Settings](config_file/steps/custom/README.md)
     - [Example configuration file](config_file/example/README.md)
+- [Experiment Log (.h5)](logging/README.md)
 - [GUI](gui/README.md)
     - [Configurator](gui/configurator/README.md)
 - [Contributing](contributing.md)

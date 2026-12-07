@@ -32,7 +32,7 @@ Information on location of the stage and how the stage should be moved.
 
 ### initial_position
 
-The starting position of the step on the first slice, taken in Thermo Fisher Scientific's **RAW** Stage Coordinate system. For details on this, click [here](../../../reference_frame/index.html#stage-axes).
+The starting position of the step on the first slice, taken in Thermo Fisher Scientific's **RAW** Stage Coordinate system. For details on this, click [here](../../../reference_frame/index.html#stage-axes). Every step logs the stage position before and after it runs, each slice (`Position Before` and `Position After` in the [experiment log](../../../logging/index.html#position-before-and-position-after)).
 
 - **x_mm** (*float*): The starting **RAW** position of the X axis in units of millimeters, a float.
 
@@ -86,7 +86,7 @@ The experiment stops with an error when a match score falls below **match_thresh
 Before it stops, the hook restores the beam shift to the value it read at the start of the run, and prints a line saying so. That value is the last good one: the previous slice converged there, or you set it. A run that ends this way leaves no correction from its own rounds on the beam.
 The last round of a run that does not converge applies no correction, because the hook cannot check it with another image.
 
-Every run appends one row to the step's `Alignment` dataset in the h5 log, before an error stops the experiment, so a failed run leaves a record. The row holds the slice, the number of images taken, the status (`converged`, `measured`, `not_converged`, `low_score`, or `beam_shift_limit`), the last match score, the last residual in pixels (x, y) and its magnitude in microns, and the beam shift after the last correction in microns (x, y).
+Every run appends one row to the step's `Alignment` dataset in the h5 log, before an error stops the experiment, so a failed run leaves a record ([experiment log](../../../logging/index.html#alignment)). The row holds the slice, the number of images taken, the status (`converged`, `measured`, `not_converged`, `low_score`, or `beam_shift_limit`), the last match score, the last residual in pixels (x, y) and its magnitude in microns, and the beam shift after the last correction in microns (x, y).
 
 - **enabled** (*bool*): Whether to run alignment on this step. Default `false`.
 
@@ -162,7 +162,7 @@ Let $\text{WD}_n$ be this slice's working distance from [track_cut_face](#track_
 
 The defaults are the values the first FIB-only experiments used. They are a starting point, not a tuned optimum.
 
-Every run appends one row to the step's `Autofocus` dataset in the h5 log: the slice, the guess, the search result, the WD used, the beam-side advance $B_n$, both sharpness scores, the evaluation count, the window-shift count, and whether the result stayed on a bound.
+Every run appends one row to the step's `Autofocus` dataset in the [experiment log](../../../logging/index.html#autofocus): the slice, the guess, the search result, the WD used, the beam-side advance $B_n$, both sharpness scores, the evaluation count, the window-shift count, and whether the result stayed on a bound.
 **previous_plus_advance** reads $\text{WD}_\text{prev}$ and $\text{WD}_{n,\text{prev}}$ from the last rows of an earlier slice. Re-running a slice after a restart therefore uses the same previous run.
 
 ## track_cut_face
@@ -226,7 +226,7 @@ Pre-flight prints one line per step: the face angle, and the working-distance an
 
 ### Working-distance log
 
-Every step with image settings (**image**, **fib**, **ebsd**, **eds**, either beam) appends one row per slice to its `Working Distance` dataset in the h5 log.
+Every step with image settings (**image**, **fib**, **ebsd**, **eds**, either beam) appends one row per slice to its `Working Distance` dataset in the h5 log. The [experiment log](../../../logging/index.html#working-distance) page lists the columns with their units.
 The row describes the step's final image or map only, not the alignment or autofocus images:
 
 - the slice and $B_n$ (µm);

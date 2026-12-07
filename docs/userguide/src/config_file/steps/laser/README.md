@@ -1,6 +1,7 @@
 # Laser Step Settings
 
 Specific settings for a laser type step, which provides options for setting many of the relevant patterning parameters for machining with the femtosecond laser beam.
+Each slice, the step logs the laser power before and after patterning (`Laser Power Before` and `Laser Power After` in the [experiment log](../../../logging/index.html#laser-power-before-and-laser-power-after)).
 
 - **objective_position_mm** (*float*): Position of the objective in the laser injection port, in millimeters, a float. Used to control the position of the focal point of the laser beam. Good settings for this can be determined from calibrating the laser beam. Both the 1030 nm and 515 nm wavelength beams will tend to have slightly different optimal positions for milling. Various additional properties of the objective position are controlledin the `constants` module, including:
     - An absolute position tolerance of 0.005 millimeters is used to determine whether or not a requested objective position movement was sucessful.
