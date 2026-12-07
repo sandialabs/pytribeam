@@ -82,6 +82,11 @@ local_scheme = "no-local-version"
 # again with force-include, which puts duplicate entries in the wheel.
 packages = ["src/pytribeam"]
 
+[tool.hatch.build.targets.wheel.force-include]
+# Userguide pages the MCP server serves to agents (pytribeam/mcp/docs.py).
+# They live outside the package, so these do not duplicate anything above.
+"docs/userguide/src/reference_frame/README.md" = "pytribeam/mcp/docs/reference_frame.md"
+
 [tool.hatch.build.hooks.vcs]
 version-file = "src/pytribeam/_version.py"
 # By creating the _version.py file, pytrieam can access its own version number at
