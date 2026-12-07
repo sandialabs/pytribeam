@@ -151,6 +151,8 @@ __all__ = [
     "perform_step",
     "alignment_run",
     "pattern_offset_compute",
+    "cut_face_apply",
+    "working_distance_log",
     "run_experiment_cli",
 ]
 
@@ -159,7 +161,7 @@ __all__ = [
 from pathlib import Path
 import shutil
 import sys
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 from functools import singledispatch
 import subprocess
 
@@ -672,6 +674,14 @@ def pre_flight_check(yml_path: Path) -> tbt.ExperimentSettings:
         )
 
         step_sequence.append(step)
+        summary = advance.cut_face_summary_compose(
+            step_name=step.name,
+            settings=step.cut_face_settings,
+            slice_thickness_um=general_settings.slice_thickness_um,
+            mode=general_settings.stage_update_mode,
+        )
+        if summary is not None:
+            print(summary)
 
     if len(step_sequence) != num_steps:
         raise ValueError(
@@ -884,6 +894,148 @@ def pattern_offset_compute(
     )
 
 
+class CutFaceApplied(NamedTuple):
+    """A step with this slice's cut-face WD and EDAX box, and what was applied.
+
+    `step` is the copy the slice uses. WDs are in mm, the advance and the box
+    in um. `wd_configured_mm` and `wd_predicted_mm` are `None` for a step
+    without image settings; `box_y_start_um` is `None` without a tracked box.
+    """
+
+    step: tbt.Step
+    beam_advance_um: float
+    wd_configured_mm: Optional[float]
+    wd_predicted_mm: Optional[float]
+    box_y_start_um: Optional[float]
+
+
+def cut_face_apply(
+    *,
+    step: tbt.Step,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+) -> CutFaceApplied:
+    """Return the step with this slice's predicted cut-face WD and EDAX box.
+
+    The beam-side advance $B_n$ (`advance.split`) sets both: the WD grows by
+    $B_n \cos\alpha$ and the EDAX `y_start_um` changes by $-B_n \tan\alpha$
+    (`advance.cut_face_track`). With `every_slice`, $B_n = 0$ and both stay at
+    their configured values. The configured step is not changed; the caller
+    uses the returned copy. An untracked step comes back unchanged.
+    """
+
+    beam_advance_um = advance.split(
+        slice_number=slice_number,
+        slice_thickness_um=general_settings.slice_thickness_um,
+        mode=general_settings.stage_update_mode,
+        interval_um=general_settings.stage_update_interval_um,
+    ).beam_um
+    operation_settings = step.operation_settings
+    image_settings = factory.operation_image_settings(operation_settings)
+    if image_settings is None:
+        return CutFaceApplied(
+            step=step,
+            beam_advance_um=beam_advance_um,
+            wd_configured_mm=None,
+            wd_predicted_mm=None,
+            box_y_start_um=None,
+        )
+    beam_settings = image_settings.beam.settings
+    wd_configured_mm = beam_settings.working_dist_mm
+    settings = step.cut_face_settings
+    if not settings.enabled:
+        return CutFaceApplied(
+            step=step,
+            beam_advance_um=beam_advance_um,
+            wd_configured_mm=wd_configured_mm,
+            wd_predicted_mm=wd_configured_mm,
+            box_y_start_um=None,
+        )
+
+    track = advance.cut_face_track(settings=settings, beam_advance_um=beam_advance_um)
+    wd_mm = wd_configured_mm + track.wd_change_um * cs.Conversions.UM_TO_MM
+    image_settings = image_settings._replace(
+        beam=image_settings.beam._replace(
+            settings=beam_settings._replace(working_dist_mm=wd_mm)
+        )
+    )
+    if isinstance(operation_settings, tbt.ImageSettings):
+        operation_settings = image_settings
+    else:
+        operation_settings = operation_settings._replace(image=image_settings)
+
+    box_y_start_um = None
+    if track.box_y_shift_um is not None:
+        scan_box = operation_settings.scan_box
+        box_y_start_um = scan_box.y_start_um + track.box_y_shift_um
+        operation_settings = operation_settings._replace(
+            scan_box=scan_box._replace(y_start_um=box_y_start_um)
+        )
+
+    message = (
+        f"\tCut face, slice {slice_number}: beam advance "
+        f"{beam_advance_um:.6g} um, WD {wd_mm:.6g} mm"
+    )
+    if box_y_start_um is not None:
+        message += f", EDAX y_start_um {box_y_start_um:.6g} um"
+    print(message)
+    return CutFaceApplied(
+        step=step._replace(operation_settings=operation_settings),
+        beam_advance_um=beam_advance_um,
+        wd_configured_mm=wd_configured_mm,
+        wd_predicted_mm=wd_mm,
+        box_y_start_um=box_y_start_um,
+    )
+
+
+def working_distance_log(
+    *,
+    step: tbt.Step,
+    applied: CutFaceApplied,
+    general_settings: tbt.GeneralSettings,
+    slice_number: int,
+    wd_read_back_mm: float,
+) -> bool:
+    """Write the slice's `Working Distance` row for a step with image settings.
+
+    `wd_read_back_mm` is the beam's WD after the operation, so it includes
+    autofocus. Returns False, and writes nothing, for a step without image
+    settings (laser, custom).
+    """
+
+    if applied.wd_configured_mm is None:
+        return False
+    nan = float("nan")
+    angle = step.cut_face_settings.face_angle_deg
+    log.working_distance(
+        step_number=step.number,
+        step_name=step.name,
+        slice_number=slice_number,
+        log_filepath=general_settings.log_filepath,
+        beam_advance_um=applied.beam_advance_um,
+        wd_configured_mm=applied.wd_configured_mm,
+        wd_predicted_mm=applied.wd_predicted_mm,
+        wd_read_back_mm=wd_read_back_mm,
+        face_angle_deg=nan
+        if angle is None or not step.cut_face_settings.enabled
+        else angle,
+        box_y_start_um=nan
+        if applied.box_y_start_um is None
+        else applied.box_y_start_um,
+    )
+    return True
+
+
+def _wd_read_back_mm(*, step: tbt.Step) -> Optional[float]:
+    """Return the WD of the step's imaging beam read from the microscope, in mm."""
+
+    image_settings = factory.operation_image_settings(step.operation_settings)
+    if image_settings is None:
+        return None
+    beam = ut.beam_type(image_settings.beam, image_settings.microscope)
+    return beam.working_distance.value * cs.Conversions.M_TO_MM
+
+
 def perform_step(
     slice_number: int,
     step_number: int,
@@ -953,6 +1105,16 @@ def perform_step(
         general_settings=general_settings,
     )
 
+    # cut face: the WD (and an EDAX scan box) follow the receding face, so the
+    # alignment images, the autofocus guess, and the operation use this slice's
+    # values
+    applied = cut_face_apply(
+        step=operation,
+        general_settings=general_settings,
+        slice_number=slice_number,
+    )
+    operation = applied.step
+
     # alignment hook: a subroutine of the step, skipped with it by frequency
     alignment_result = alignment_run(
         step=operation,
@@ -998,6 +1160,16 @@ def perform_step(
         general_settings=general_settings,
         slice_number=slice_number,
     )
+
+    # log the WD of the final image or map (includes autofocus)
+    if applied.wd_configured_mm is not None:
+        working_distance_log(
+            step=operation,
+            applied=applied,
+            general_settings=general_settings,
+            slice_number=slice_number,
+            wd_read_back_mm=_wd_read_back_mm(step=operation),
+        )
 
     # log step end position
     log.position(

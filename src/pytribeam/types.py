@@ -240,6 +240,7 @@ __all__ = [
     # Workflow and configuration settings
     # (re-exported from AutoScript-free modules; config_file_version 1.3)
     "StageUpdateMode",
+    "CutFaceSettings",
     "PatternAxis",
     "PatternAdvance",
     "AlignmentSettings",
@@ -261,6 +262,7 @@ from typing import List, NamedTuple, Optional, Union, Mapping
 
 # AutoScript-free pytribeam modules that own the config_file_version 1.3 records
 from pytribeam.advance import (
+    CutFaceSettings,
     PatternAdvance,
     PatternAxis,
     SectioningAxis,
@@ -2073,6 +2075,7 @@ class Step(NamedTuple):
     - `operation_settings` (`Union[CustomSettings, EBSDSettings, EDSSettings, ImageSettings, FIBSettings, LaserSettings]`): The operation settings for the step.
     - `alignment_settings` (`AlignmentSettings`): Template-matching alignment settings for this step (version 1.3).
     - `autofocus_settings` (`AutofocusSettings`): Autofocus settings for this step (version 1.3).
+    - `cut_face_settings` (`CutFaceSettings`): Whether the step follows the receding cut face, with its WD and EDAX scan-box factors (`step_general.track_cut_face`, version 1.3).
     """
 
     type: StepType
@@ -2090,6 +2093,7 @@ class Step(NamedTuple):
     ]
     alignment_settings: AlignmentSettings = AlignmentSettings()
     autofocus_settings: AutofocusSettings = AutofocusSettings()
+    cut_face_settings: CutFaceSettings = CutFaceSettings()
 
 
 class ExperimentSettings(NamedTuple):
@@ -2159,7 +2163,7 @@ class YMLFormatVersion(YMLFormat, Enum):
     - `V_1_0` (`YMLFormat`): Version 1.0 of the YAML format.
     - `V_1_1` (`YMLFormat`): Adds `EDAX_settings`.
     - `V_1_2` (`YMLFormat`): Adds `email_update_settings`.
-    - `V_1_3` (`YMLFormat`): Adds `stage_update_mode`, `stage_update_interval_um`, and the step `alignment`, `autofocus`, and FIB `pattern.advance` blocks.
+    - `V_1_3` (`YMLFormat`): Adds `stage_update_mode`, `stage_update_interval_um`, and the step `alignment`, `autofocus`, and `track_cut_face` keys, and the FIB `pattern.advance` block.
     """
 
     V_1_0 = YMLFormat(

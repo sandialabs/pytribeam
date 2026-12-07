@@ -39,8 +39,6 @@ import pytribeam.advance as advance
 AUTOFOCUS_DATASET_NAME = "Autofocus"
 ALIGNMENT_DATASET_NAME = "Alignment"
 
-_SIDE_SIGNS = {"fsl_mill": 1, "fib_mill": -1}
-
 
 class SlopeCheck(NamedTuple):
     """A fitted slope next to the value the geometry predicts.
@@ -79,8 +77,10 @@ def autofocus_slope_check(
 ) -> SlopeCheck:
     """Fit the logged WD (mm) against the beam advance (um), in mm per mm.
 
-    The expected slope is `advance.wd_change_per_advance`, the factor k.
-    Compare the two to settle status-page open question 3.
+    The expected slope is `advance.face_geometry(...).wd_per_advance`,
+    cos(alpha): the WD change of one point of the material per unit advance.
+    Run it on a step with `track_cut_face: false`, so autofocus measures the
+    whole change. Compare the two to settle status-page open question 3.
     """
 
     rows = _rows(
@@ -92,12 +92,12 @@ def autofocus_slope_check(
     advance_um = [float(r["Beam Advance"]) for r in rows]
     wd_um = [float(r["WD"]) * 1000.0 for r in rows]  # mm to um
     fit = advance.line_fit(x=advance_um, y=wd_um)
-    expected = advance.wd_change_per_advance(
+    expected = advance.face_geometry(
         sectioning_axis=advance.SectioningAxis(sectioning_axis),
         pre_tilt_deg=pre_tilt_deg,
         stage_tilt_deg=stage_tilt_deg,
         rotation_side_sign=rotation_side_sign,
-    )
+    ).wd_per_advance
     return SlopeCheck(
         slope=fit.slope,
         expected=expected,
@@ -126,8 +126,9 @@ def alignment_slope_check(
     Use it on a measure-only run (`use_beam_shift: false`), so the residual is
     the whole recession seen in the image. The advance for slice n is
     (n - 1) * t, valid for `stage_update_mode: never`. The expected slope is
-    `advance.scan_box_shift_um` per unit advance, the image-plane value. The
-    sign of the fitted slope is the image direction, which is not derived.
+    `advance.face_geometry(...).image_shift_per_advance`, sin(alpha), the
+    in-image shift. The sign of the fitted slope is the image direction,
+    which is not derived.
     """
 
     if axis not in ("x", "y"):
@@ -142,12 +143,13 @@ def alignment_slope_check(
     advance_um = [(int(r["Slice"]) - 1) * slice_thickness_um for r in rows]
     residual_um = [float(r[column]) * pixel_size_um for r in rows]
     fit = advance.line_fit(x=advance_um, y=residual_um)
-    expected = advance.scan_box_shift_um(
-        beam_advance_um=1.0,
-        sectioning_axis=advance.SectioningAxis(sectioning_axis),
-        pre_tilt_deg=pre_tilt_deg,
-        stage_tilt_deg=stage_tilt_deg,
-        rotation_side_sign=rotation_side_sign,
+    expected = abs(
+        advance.face_geometry(
+            sectioning_axis=advance.SectioningAxis(sectioning_axis),
+            pre_tilt_deg=pre_tilt_deg,
+            stage_tilt_deg=stage_tilt_deg,
+            rotation_side_sign=rotation_side_sign,
+        ).image_shift_per_advance
     )
     return SlopeCheck(
         slope=fit.slope,
@@ -193,7 +195,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--pre-tilt-deg", type=float, required=True)
     parser.add_argument("--tilt-deg", type=float, required=True, help="step T")
-    parser.add_argument("--side", choices=sorted(_SIDE_SIGNS), required=True)
+    parser.add_argument("--side", choices=["fib_mill", "fsl_mill"], required=True)
     parser.add_argument("--thickness-um", type=float, help="alignment only")
     parser.add_argument("--hfw-mm", type=float, help="alignment only")
     parser.add_argument("--width-px", type=int, help="alignment only")
@@ -205,7 +207,7 @@ def main(argv: Optional[list] = None) -> None:
     """Print the check named on the command line."""
 
     args = _parser().parse_args(argv)
-    side = _SIDE_SIGNS[args.side]
+    side = advance.rotation_side_sign(rotation_side=args.side)
     if args.kind == "autofocus":
         check = autofocus_slope_check(
             log_filepath=args.log,

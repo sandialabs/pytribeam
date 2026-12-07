@@ -147,7 +147,6 @@ steps:
         enabled: true
         method: sobel_bounded
         wd_guess: previous_plus_advance
-        wd_change_per_advance: null
         search_range_mm: 0.02
         resolution_width_px: 768
         hfw_mm: 0.02

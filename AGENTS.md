@@ -43,7 +43,7 @@ Test tiers are pytest markers: `detached`, `simulated`, `hardware`, `laser_hardw
 - `src/pytribeam/types.py`: settings records (`NamedTuple`) and enums, including `YMLFormatVersion`.
 - `src/pytribeam/stage.py`: stage moves and per-slice target positions.
 - `src/pytribeam/image.py`, `fib.py`, `laser.py`, `insertable_devices.py`: hardware operations.
-- `src/pytribeam/advance.py`: the stage/beam split of each slice's advance, the FIB pattern offset, and the laser warning rule (AutoScript-free).
+- `src/pytribeam/advance.py`: the stage/beam split of each slice's advance, the FIB pattern offset, the cut-face geometry (`face_geometry`), the `track_cut_face` settings and per-slice WD and EDAX box values (`cut_face_track`), and the laser warning rule (AutoScript-free).
 - `src/pytribeam/check.py`: fits a run's h5 log against the geometry for the hardware checks (AutoScript-free; `python -m pytribeam.check`).
 - `src/pytribeam/alignment.py`: the `step_general.alignment` parser, template matching, shift conversion, and the alignment loop `run` (AutoScript-free).
 - `src/pytribeam/autofocus.py`: the `step_general.autofocus` parser, the `METHODS` registry, and the routines (`sobel_bounded`). AutoScript-free: it takes the microscope as an argument.
@@ -98,7 +98,8 @@ These rules apply to new and touched code. The pre-1.0 cleanup brings the rest o
 ## Documentation
 
 - The guide is an mdbook in `docs/userguide/src/` (config in `book.toml` at the repo root).
-  It uses mdbook-katex, mdbook-alerts, and mdbook-cmdrun. Math uses `$s$`.
+  It uses mdbook-katex and mdbook-alerts. Math uses `$s$`. Files enter pages with `{{#include}}`, not cmdrun.
+  `python scripts/cli_docs_generate.py` writes the CLI help pages to `docs/userguide/src/generated/cli/` (gitignored); run it before `mdbook serve`. `scripts/local_ci.py` runs it before `mdbook build`.
 - `docs/userguide/src/dev/status.md` is the handoff. It holds, in this order:
   where things stand, results with numbers, decisions (numbered, with evidence), open questions, path forward, pre-1.0 cleanup, session log.
   Write the session log as the final state, not as the debugging path.

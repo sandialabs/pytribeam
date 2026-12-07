@@ -326,103 +326,147 @@ def test_pattern_offset_rejects_axis_string():
         _offset(2, 2.0, StageUpdateMode.NEVER, PatternAdvance("y", 1))
 
 
-# --- wd_change_per_advance ----------------------------------------------------
+# --- face_geometry ------------------------------------------------------------
 
-# The face direction is a = (0, -sin(alpha), cos(alpha)) for Z, with
-# alpha = s * pre_tilt + T, and a = (0, +-cos T, +-sin T) for Y+ and Y- at zero
-# pre-tilt. The beam is b = (0, 0, -1), so k = |a_Z|.
+# The outward face normal is (0, -sin(alpha), cos(alpha)) in the chamber
+# frame, with alpha = s * pre_tilt + T for Z and alpha = 90 - T for Y+ and Y-
+# (zero pre-tilt). One point of the material moves t along the normal per
+# slice: t cos(alpha) along the beam (WD), t sin(alpha) across the image, and
+# -t tan(alpha) in EDAX y (tilt-corrected frame, box moved up).
 Z = adv.SectioningAxis.Z
 Y_NEG = adv.SectioningAxis.Y_NEG
 Y_POS = adv.SectioningAxis.Y_POS
 
-WD_TABLE = [
-    # axis, pre_tilt, T, side, k
-    (Z, 36.0, 16.0, 1, math.cos(math.radians(52.0))),  # FIB normal-incidence position
-    (Z, 36.0, 0.0, 1, math.cos(math.radians(36.0))),
-    (Z, 36.0, 54.0, 1, 0.0),  # alpha = 90: top surface edge-on, face along the beam
-    (Z, 36.0, -36.0, 1, 1.0),  # alpha = 0: top surface faces the beam
-    (Z, 0.0, 52.0, 1, math.cos(math.radians(52.0))),
-    (Z, 0.0, 52.0, -1, math.cos(math.radians(52.0))),  # zero pre-tilt: side is moot
-    (Z, 36.0, -60.0, 1, math.cos(math.radians(24.0))),
-    (Y_NEG, 0.0, 20.0, 1, math.sin(math.radians(20.0))),  # EBSD, 70 deg from the beam
-    (Y_POS, 0.0, 20.0, 1, math.sin(math.radians(20.0))),  # sign of the axis drops out
-    (Y_NEG, 0.0, 52.0, -1, math.sin(math.radians(52.0))),  # side is ignored for Y
-    (Y_NEG, 0.0, 0.0, 1, 0.0),  # face advances along the image plane: edge-on
-    (Y_NEG, 0.0, 90.0, 1, 1.0),  # stage Y points along the beam
+ANGLE_TABLE = [
+    # axis, pre_tilt, T, side, alpha
+    (Z, 36.0, 34.0, 1, 70.0),  # MWE EBSD step
+    (Z, 36.0, 36.0, -1, 0.0),  # MWE SEM steps, face-on
+    (Z, 36.0, -2.0, -1, -38.0),  # MWE FIB step
+    (Z, 36.0, 16.0, 1, 52.0),
+    (Z, 36.0, 0.0, 1, 36.0),
+    (Z, 0.0, 52.0, -1, 52.0),  # zero pre-tilt: side is moot
+    (Z, 36.0, 54.0, 1, 90.0),  # edge-on
+    (Y_NEG, 0.0, 20.0, 1, 70.0),  # EBSD setup on a zero pre-tilt cross-section
+    (Y_POS, 0.0, 20.0, 1, 70.0),
+    (Y_NEG, 0.0, 90.0, -1, 0.0),  # stage Y along the beam: face-on
 ]
 
 
-@pytest.mark.parametrize("axis, pre_tilt, tilt, side, k", WD_TABLE)
-def test_wd_change_per_advance_table(axis, pre_tilt, tilt, side, k):
-    got = adv.wd_change_per_advance(
-        sectioning_axis=axis,
-        pre_tilt_deg=pre_tilt,
-        stage_tilt_deg=tilt,
-        rotation_side_sign=side,
-    )
-    assert got == pytest.approx(k, abs=1e-12)
-
-
-def _k(axis, p, t, s=1):
-    return adv.wd_change_per_advance(
+def _geo(axis, p, t, s=1):
+    return adv.face_geometry(
         sectioning_axis=axis, pre_tilt_deg=p, stage_tilt_deg=t, rotation_side_sign=s
     )
 
 
-def test_wd_change_per_advance_numbers():
-    # Rounded values quoted in the guide and the design page.
-    assert round(_k(Z, 36.0, 16.0), 3) == 0.616  # cos 52
-    assert round(_k(Z, 36.0, 0.0), 3) == 0.809  # cos 36
-    # EBSD at 70 deg: Y- cut at T = 20 gives sin 20, a Z cut at alpha = 20 gives cos 20.
-    assert round(_k(Y_NEG, 0.0, 20.0), 3) == 0.342
-    assert round(_k(Z, 0.0, 20.0), 3) == 0.940
+@pytest.mark.parametrize("axis, pre_tilt, tilt, side, alpha", ANGLE_TABLE)
+def test_face_geometry_angle_and_factors(axis, pre_tilt, tilt, side, alpha):
+    got = _geo(axis, pre_tilt, tilt, side)
+    rad = math.radians(alpha)
+    assert got.face_angle_deg == pytest.approx(alpha, abs=1e-9)
+    assert got.wd_per_advance == pytest.approx(math.cos(rad), abs=1e-12)
+    assert got.image_shift_per_advance == pytest.approx(math.sin(rad), abs=1e-12)
 
 
-def test_z_and_y_swap_sine_and_cosine_at_the_same_angle():
-    # The two faces are perpendicular. At alpha = T = 20 deg their factors are
-    # cos 20 = 0.940 (Z, top-surface normal) and sin 20 = 0.342 (Y, along stage Y).
-    z = _k(Z, 0.0, 20.0)
-    y = _k(Y_NEG, 0.0, 20.0)
+def test_face_geometry_mwe_ebsd_step_numbers():
+    # FIB-only minimum working example: pre_tilt 36, EBSD at T = 34, fsl_mill.
+    # alpha = 70 deg. cos 70 = 0.3420201433, sin 70 = 0.9396926208,
+    # tan 70 = 2.7474774195. The box moves up (EDAX -y), so its factor is
+    # negative.
+    got = _geo(Z, 36.0, 34.0, 1)
+    assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
+    assert got.image_shift_per_advance == pytest.approx(0.9396926208, abs=1e-9)
+    assert got.box_y_per_advance == pytest.approx(-2.7474774195, abs=1e-9)
+
+
+def test_face_geometry_reproduces_the_email_numbers():
+    # Email and slide 4: WD + t sin 20 = 34.20 nm and box -t / tan 20 =
+    # -274.7 nm per 100 nm slice at 70 deg.
+    got = _geo(Z, 36.0, 34.0, 1)
+    assert 0.1 * got.wd_per_advance * 1000 == pytest.approx(34.20, abs=0.005)
+    assert 0.1 * got.box_y_per_advance * 1000 == pytest.approx(-274.7, abs=0.05)
+
+
+def test_face_geometry_face_on_moves_the_wd_one_to_one():
+    # Face-on (alpha = 0), the WD still follows the face: 1 um per um of
+    # advance, with no shift across the image and no box shift.
+    got = _geo(Z, 36.0, 36.0, -1)
+    assert got.wd_per_advance == pytest.approx(1.0, abs=1e-12)
+    assert got.image_shift_per_advance == pytest.approx(0.0, abs=1e-12)
+    assert got.box_y_per_advance == pytest.approx(0.0, abs=1e-12)
+
+
+def test_face_geometry_mwe_mislabeled_side_gives_72_degrees():
+    # Step 3 of the MWE says fsl_mill at the FIB R: alpha = 36 + 36 = 72 deg,
+    # WD factor cos 72 = 0.309 instead of 1.0. Pre-flight prints the angle.
+    got = _geo(Z, 36.0, 36.0, 1)
+    assert got.face_angle_deg == pytest.approx(72.0, abs=1e-9)
+    assert got.wd_per_advance == pytest.approx(0.3090169944, abs=1e-9)
+
+
+def test_face_geometry_box_is_image_shift_over_wd_with_a_minus_sign():
+    for alpha_t in (0.0, 10.0, 34.0, 50.0):
+        got = _geo(Z, 36.0, alpha_t, 1)
+        assert got.box_y_per_advance == pytest.approx(
+            -got.image_shift_per_advance / got.wd_per_advance, rel=1e-12
+        )
+
+
+def test_face_geometry_box_moves_up_for_a_positive_angle():
+    for tilt in range(-30, 50, 5):
+        got = _geo(Z, 36.0, float(tilt), 1)
+        if got.face_angle_deg > 0.0:
+            assert got.box_y_per_advance < 0.0
+
+
+def test_z_and_y_swap_sine_and_cosine_at_the_same_tilt():
+    # The two faces are perpendicular. At T = 20 deg, zero pre-tilt, the WD
+    # factors are cos 20 = 0.940 (Z) and sin 20 = 0.342 (Y).
+    z = _geo(Z, 0.0, 20.0).wd_per_advance
+    y = _geo(Y_NEG, 0.0, 20.0).wd_per_advance
     assert z == pytest.approx(math.cos(math.radians(20.0)), abs=1e-12)
     assert y == pytest.approx(math.sin(math.radians(20.0)), abs=1e-12)
     assert z**2 + y**2 == pytest.approx(1.0, abs=1e-12)
 
 
-def test_wd_change_per_advance_never_negative():
-    for axis in (Z, Y_NEG):
-        for p in range(-60, 61, 5):
-            if axis is not Z and p != 0:
-                continue
-            for t in range(-60, 61, 5):
-                for s in (1, -1):
-                    got = _k(axis, float(p), float(t), s)
-                    assert 0.0 <= got <= 1.0
+def test_face_geometry_edge_on_box_is_infinite():
+    got = _geo(Y_NEG, 0.0, 0.0)
+    assert got.face_angle_deg == pytest.approx(90.0, abs=1e-9)
+    assert got.box_y_per_advance == -math.inf
+    assert got.wd_per_advance == pytest.approx(0.0, abs=1e-12)
 
 
-def test_wd_change_per_advance_rotation_side_flips_pre_tilt():
+def test_face_geometry_hidden_face_has_negative_wd_factor():
+    # alpha = 36 + 70 = 106 deg: the beam cannot see the face. The factory
+    # rejects such a tracked step; the geometry reports the sign.
+    got = _geo(Z, 36.0, 70.0, 1)
+    assert got.face_angle_deg == pytest.approx(106.0, abs=1e-9)
+    assert got.wd_per_advance < 0.0
+
+
+def test_face_geometry_rotation_side_flips_pre_tilt():
     # fib_mill (-1) at pre-tilt p equals fsl_mill (+1) at pre-tilt -p (axis Z).
-    a = _k(Z, 36.0, 10.0, -1)
-    b = _k(Z, -36.0, 10.0, 1)
+    a = _geo(Z, 36.0, 10.0, -1)
+    b = _geo(Z, -36.0, 10.0, 1)
     assert a == pytest.approx(b, abs=1e-12)
-    assert a == pytest.approx(math.cos(math.radians(26.0)), abs=1e-12)
+    assert a.face_angle_deg == pytest.approx(-26.0, abs=1e-12)
 
 
 @pytest.mark.parametrize("side", [0, 2, True, 1.0, "fsl_mill"])
-def test_wd_change_per_advance_rejects_bad_side_for_z(side):
+def test_face_geometry_rejects_bad_side_for_z(side):
     with pytest.raises(ValueError, match="rotation_side_sign"):
-        _k(Z, 36.0, 16.0, side)
+        _geo(Z, 36.0, 16.0, side)
 
 
-def test_wd_change_per_advance_y_ignores_a_bad_side():
-    assert _k(Y_NEG, 0.0, 20.0, "anything") == pytest.approx(
+def test_face_geometry_y_ignores_a_bad_side():
+    assert _geo(Y_NEG, 0.0, 20.0, "anything").wd_per_advance == pytest.approx(
         math.sin(math.radians(20.0)), abs=1e-12
     )
 
 
 @pytest.mark.parametrize("value", [None, "36", True])
-def test_wd_change_per_advance_rejects_bad_angle(value):
+def test_face_geometry_rejects_bad_angle(value):
     with pytest.raises(ValueError, match="must be a number"):
-        adv.wd_change_per_advance(
+        adv.face_geometry(
             sectioning_axis=Z,
             pre_tilt_deg=value,
             stage_tilt_deg=16.0,
@@ -431,16 +475,38 @@ def test_wd_change_per_advance_rejects_bad_angle(value):
 
 
 @pytest.mark.parametrize("axis", [Y_NEG, Y_POS])
-def test_wd_change_per_advance_y_axis_needs_zero_pre_tilt(axis):
+def test_face_geometry_y_axis_needs_zero_pre_tilt(axis):
     with pytest.raises(ValueError, match="needs pre_tilt_deg 0.0"):
-        _k(axis, 36.0, 16.0)
+        _geo(axis, 36.0, 16.0)
 
 
-def test_wd_change_per_advance_rejects_a_string_axis():
+def test_face_geometry_rejects_a_string_axis():
     with pytest.raises(TypeError, match="SectioningAxis"):
-        adv.wd_change_per_advance(
-            sectioning_axis="Z", pre_tilt_deg=0.0, stage_tilt_deg=0.0
+        adv.face_geometry(
+            sectioning_axis="Z",
+            pre_tilt_deg=0.0,
+            stage_tilt_deg=0.0,
+            rotation_side_sign=1,
         )
+
+
+def test_face_geometry_is_keyword_only():
+    with pytest.raises(TypeError):
+        adv.face_geometry(Z, 36.0, 34.0, 1)
+
+
+# --- rotation_side_sign ----------------------------------------------------------
+
+
+def test_rotation_side_sign_values():
+    assert adv.rotation_side_sign(rotation_side="fsl_mill") == 1
+    assert adv.rotation_side_sign(rotation_side="fib_mill") == -1
+
+
+@pytest.mark.parametrize("value", ["ebeam_normal", "FSL_MILL", "", None])
+def test_rotation_side_sign_rejects_values_without_a_sign(value):
+    with pytest.raises(NotImplementedError, match="has no sign"):
+        adv.rotation_side_sign(rotation_side=value)
 
 
 # --- cut_axis_check -------------------------------------------------------------
@@ -574,79 +640,118 @@ def test_stage_update_errors(mode_value, interval, match):
         _stage(mode_value, interval)
 
 
-# --- scan_box_shift_um -----------------------------------------------------------
+# --- track_cut_face_parse ------------------------------------------------------
 
 
-def _scan(**overrides):
-    values = dict(
-        beam_advance_um=50.0,
-        sectioning_axis=Y_NEG,
-        pre_tilt_deg=0.0,
-        stage_tilt_deg=20.0,
-        rotation_side_sign=1,
-    )
-    values.update(overrides)
-    return adv.scan_box_shift_um(**values)
+@pytest.mark.parametrize("value", [None, True, False])
+def test_track_cut_face_parse_accepts_bool_or_absent(value):
+    assert adv.track_cut_face_parse(value=value, step_name="s") is value
 
 
-def test_scan_box_shift_y_cut_at_t20_is_the_image_plane_number():
-    # Y- cut at T = 20 deg: a = (0, -cos 20, -sin 20). The image shows the part
-    # perpendicular to the beam: B cos 20 = 50 * 0.9396926208 = 46.98 um.
-    assert _scan() == pytest.approx(50.0 * 0.9396926208, abs=1e-6)
+@pytest.mark.parametrize("value", [1, 0, "true", "yes", {}, []])
+def test_track_cut_face_parse_rejects_non_bool(value):
+    with pytest.raises(ValueError, match="track_cut_face must be true or false"):
+        adv.track_cut_face_parse(value=value, step_name="s")
 
 
-def test_scan_box_shift_z_cut_swaps_sine_and_cosine():
-    # Z cut with alpha = 20 deg: a = (0, -sin 20, cos 20). B sin 20 = 17.10 um.
-    got = _scan(sectioning_axis=Z, pre_tilt_deg=0.0, stage_tilt_deg=20.0)
-    assert got == pytest.approx(50.0 * 0.3420201433, abs=1e-6)
+# --- cut_face_track -------------------------------------------------------------
+
+# The MWE EBSD step (alpha = 70 deg) as the factory fills it.
+MWE_EBSD = adv.CutFaceSettings(
+    enabled=True,
+    face_angle_deg=70.0,
+    wd_per_advance=math.cos(math.radians(70.0)),
+    box_y_per_advance=-math.tan(math.radians(70.0)),
+)
 
 
-def test_scan_box_shift_z_cut_uses_the_pre_tilt_and_side():
-    # alpha = s * phi + T = -36 + 56 = 20 deg for fib_mill, the same as above.
-    got = _scan(
-        sectioning_axis=Z, pre_tilt_deg=36.0, stage_tilt_deg=56.0, rotation_side_sign=-1
-    )
-    assert got == pytest.approx(50.0 * 0.3420201433, abs=1e-6)
+def test_cut_face_track_mwe_slice_201():
+    # never mode, t = 0.1 um, slice 201: B = 20 um. WD + 20 cos 70 =
+    # 6.840402866 um; box -20 tan 70 = -54.94954839 um.
+    got = adv.cut_face_track(settings=MWE_EBSD, beam_advance_um=20.0)
+    assert got.beam_advance_um == 20.0
+    assert got.wd_change_um == pytest.approx(6.840402866, abs=1e-8)
+    assert got.box_y_shift_um == pytest.approx(-54.94954839, abs=1e-7)
 
 
-def test_scan_box_shift_is_zero_at_zero_advance():
-    assert _scan(beam_advance_um=0.0) == 0.0
+def test_cut_face_track_face_on_wd_follows_the_advance():
+    settings = adv.CutFaceSettings(enabled=True, face_angle_deg=0.0, wd_per_advance=1.0)
+    got = adv.cut_face_track(settings=settings, beam_advance_um=0.3)
+    assert got.wd_change_um == pytest.approx(0.3, abs=1e-12)
+    assert got.box_y_shift_um is None
 
 
-def test_scan_box_shift_is_linear_in_the_advance():
-    assert _scan(beam_advance_um=50.0) == pytest.approx(
-        50 * _scan(beam_advance_um=1.0), rel=1e-12
-    )
+def test_cut_face_track_every_slice_changes_nothing():
+    got = adv.cut_face_track(settings=MWE_EBSD, beam_advance_um=0.0)
+    assert got.wd_change_um == 0.0
+    assert got.box_y_shift_um == 0.0
 
 
-def test_scan_box_shift_45_degrees_numbers():
-    # T = 45 deg, Y- cut: B cos 45 = 35.3553 um.
-    assert _scan(stage_tilt_deg=45.0) == pytest.approx(50.0 * math.sqrt(0.5), abs=1e-9)
+def test_cut_face_track_off_changes_nothing():
+    got = adv.cut_face_track(settings=adv.CutFaceSettings(), beam_advance_um=5.0)
+    assert got.wd_change_um == 0.0
+    assert got.box_y_shift_um is None
 
 
-def test_scan_box_shift_y_cut_at_zero_tilt_shows_the_whole_advance():
-    # T = 0: stage Y lies in the image plane, so the edge moves the full 50 um.
-    assert _scan(stage_tilt_deg=0.0) == pytest.approx(50.0, abs=1e-9)
-
-
-def test_scan_box_shift_y_cut_along_the_beam_has_no_image_shift():
-    # T = 90 deg: stage Y points along the beam, so the face recedes along it.
-    assert _scan(stage_tilt_deg=90.0) == pytest.approx(0.0, abs=1e-9)
-
-
-def test_scan_box_shift_y_axis_sign_drops_out():
-    assert _scan(sectioning_axis=Y_POS) == pytest.approx(_scan(sectioning_axis=Y_NEG))
-
-
-@pytest.mark.parametrize("advance_um", [-0.1, "5", True, None])
-def test_scan_box_shift_rejects_a_bad_advance(advance_um):
+@pytest.mark.parametrize("advance_um", [-0.1, None, "1", True])
+def test_cut_face_track_rejects_a_bad_advance(advance_um):
     with pytest.raises(ValueError, match="beam_advance_um"):
-        _scan(beam_advance_um=advance_um)
+        adv.cut_face_track(settings=MWE_EBSD, beam_advance_um=advance_um)
 
 
-def test_scan_box_shift_is_keyword_only():
+def test_cut_face_track_is_keyword_only():
     with pytest.raises(TypeError):
-        adv.scan_box_shift_um(50.0, Y_NEG, 0.0, 20.0, 1)
+        adv.cut_face_track(MWE_EBSD, 1.0)
+
+
+# --- cut_face_summary_compose -----------------------------------------------------
+
+
+def test_cut_face_summary_states_angle_wd_and_box():
+    line = adv.cut_face_summary_compose(
+        step_name="ebsd_1",
+        settings=MWE_EBSD,
+        slice_thickness_um=0.1,
+        mode=adv.StageUpdateMode.NEVER,
+    )
+    assert line == (
+        "Step 'ebsd_1' cut face: face angle 70 deg from the electron beam; "
+        "WD +34.2 nm per 0.1 um slice; EDAX y_start_um -274.7 nm per slice."
+    )
+
+
+def test_cut_face_summary_notes_every_slice():
+    line = adv.cut_face_summary_compose(
+        step_name="ebsd_1",
+        settings=MWE_EBSD,
+        slice_thickness_um=2.0,
+        mode=adv.StageUpdateMode.EVERY_SLICE,
+    )
+    assert "face angle 70 deg" in line
+    assert "the stage takes up the advance (every_slice)" in line
+
+
+def test_cut_face_summary_every_slice_without_geometry():
+    line = adv.cut_face_summary_compose(
+        step_name="s",
+        settings=adv.CutFaceSettings(enabled=True),
+        slice_thickness_um=2.0,
+        mode=adv.StageUpdateMode.EVERY_SLICE,
+    )
+    assert "face angle" not in line
+    assert "every_slice" in line
+
+
+def test_cut_face_summary_is_none_when_off():
+    assert (
+        adv.cut_face_summary_compose(
+            step_name="s",
+            settings=adv.CutFaceSettings(),
+            slice_thickness_um=0.1,
+            mode=adv.StageUpdateMode.NEVER,
+        )
+        is None
+    )
 
 
 # --- line_fit ---------------------------------------------------------------------

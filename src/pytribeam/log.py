@@ -109,6 +109,7 @@ __all__ = [
     "specimen_current",
     "autofocus",
     "autofocus_rows",
+    "working_distance",
     "alignment",
 ]
 
@@ -579,6 +580,67 @@ def autofocus(
             )
             dataset.attrs["Units"] = np.bytes_(
                 "WD [mm], Beam Advance [um], Sharpness [Sobel variance]"
+            )
+        dataset = file[dataset_location]
+        dataset.resize(dataset.shape[0] + 1, axis=0)
+        dataset[-1:] = row
+    return True
+
+
+def working_distance(
+    *,
+    step_number: int,
+    step_name: str,
+    slice_number: int,
+    log_filepath: Path,
+    beam_advance_um: float,
+    wd_configured_mm: float,
+    wd_predicted_mm: float,
+    wd_read_back_mm: float,
+    face_angle_deg: float,
+    box_y_start_um: float,
+) -> bool:
+    """Append one row to the step's "Working Distance" dataset.
+
+    One row per slice for every step with image settings, for the step's final
+    image or map. `wd_predicted_mm` is the cut-face prediction (equal to
+    `wd_configured_mm` for an untracked step), and `wd_read_back_mm` is the
+    beam's WD read after the operation, so it includes autofocus.
+    `face_angle_deg` and `box_y_start_um` are NaN when they do not apply.
+    Units are in the dataset attribute "Units".
+    """
+
+    dataset_location = (
+        f"{step_number:02d}_{step_name}/{Constants.working_distance_dataset_name}"
+    )
+    time = current_time()
+    row = np.array(
+        [
+            (
+                slice_number,
+                beam_advance_um,
+                wd_configured_mm,
+                wd_predicted_mm,
+                wd_read_back_mm,
+                face_angle_deg,
+                box_y_start_um,
+                time.human_readable,
+                time.unix,
+            )
+        ],
+        Constants.working_distance_dtype,
+    )
+    with h5py.File(log_filepath, "r+") as file:
+        if dataset_location not in file:
+            dataset = file.create_dataset(
+                dataset_location,
+                (0,),
+                Constants.working_distance_dtype,
+                maxshape=(None,),
+            )
+            dataset.attrs["Units"] = np.bytes_(
+                "Beam Advance [um], WD Configured [mm], WD Predicted [mm], "
+                "WD Read Back [mm], Face Angle [deg], Box Y Start [um]"
             )
         dataset = file[dataset_location]
         dataset.resize(dataset.shape[0] + 1, axis=0)

@@ -41,13 +41,25 @@ __all__ = [
     "cut_axis_check",
     "mode_support_check",
     "y_move_um",
-    "wd_change_per_advance",
-    "scan_box_shift_um",
+    "rotation_side_sign",
+    "FaceGeometry",
+    "face_geometry",
+    "CutFaceSettings",
+    "CutFaceTrack",
+    "track_cut_face_parse",
+    "cut_face_track",
+    "cut_face_summary_compose",
     "LineFit",
     "line_fit",
     "stage_update_parse",
     "pattern_advance_parse",
 ]
+
+# cos(alpha) below this counts as an edge-on face (the face plane contains the
+# electron beam to within 0.06 degrees). The EDAX box shift divides by
+# cos(alpha), so it is unbounded there. The value is arbitrary; any usable
+# imaging geometry is far from it.
+EDGE_ON_COS_MIN = 1e-3
 
 # Relative tolerance for "interval is a whole multiple of the slice thickness".
 # Chosen to absorb decimal-to-binary rounding of YAML floats (about 1e-16
@@ -405,27 +417,48 @@ def y_move_um(
     return direction * rotation_side_sign * stage_um
 
 
-def _face_normal_chamber(
+def rotation_side_sign(*, rotation_side: str) -> int:
+    """Return ``s``: +1 for ``fsl_mill``, -1 for ``fib_mill``.
+
+    ``s`` is the sign of the pre-tilt seen at the step's R orientation. It is
+    the one map from a ``rotation_side`` value to a sign. ``stage``, ``factory``,
+    and ``check`` call it. Raises ``NotImplementedError`` for ``ebeam_normal``
+    and any other value, which have no sign.
+    """
+
+    signs = {"fsl_mill": 1, "fib_mill": -1}
+    if rotation_side not in signs:
+        raise NotImplementedError(
+            f"RotationSide '{rotation_side}' has no sign. Use fsl_mill or fib_mill."
+        )
+    return signs[rotation_side]
+
+
+def _face_outward_normal_chamber(
     *,
     sectioning_axis: SectioningAxis,
     pre_tilt_deg: float,
     stage_tilt_deg: float,
     rotation_side_sign: int,
 ) -> Tuple[float, float, float]:
-    """Return the unit direction the cut face recedes, in the chamber frame.
+    """Return the cut-face normal that points out of the sample, chamber frame.
 
     The chamber frame has +X out of the door, +Y toward the laser, and +Z
     toward the electron column. A stage vector ``(0, y, z)`` at tilt ``T``
     maps to ``(0, y cos T - z sin T, y sin T + z cos T)`` (the tilt is a
-    right-hand rotation about +X).
+    right-hand rotation about +X). The face recedes along minus this normal.
 
     - ``Z``: the top-surface normal. In the stage frame it is
       ``(0, -s sin(phi), cos(phi))``, the direction of the verified +Z stage
-      move. In the chamber frame it makes the signed angle
-      ``alpha = s * phi + T`` with +Z, so it is ``(0, -sin(alpha), cos(alpha))``.
-    - ``Y_POS`` and ``Y_NEG``: stage ``+Y`` or ``-Y``. They need zero pre-tilt,
-      because a pre-tilted Y cut would also need a Z move. The rotation side
-      does not enter.
+      move. In the chamber frame it is ``(0, -sin(alpha), cos(alpha))`` with
+      ``alpha = s * phi + T``.
+    - ``Y_POS`` and ``Y_NEG``: the face is perpendicular to an unpre-tilted
+      top surface and recedes along stage Y. The guide defines
+      ``alpha = 90 - T`` for both, so the normal is
+      ``(0, -sin(alpha), cos(alpha)) = (0, -cos T, sin T)``. They need zero
+      pre-tilt, because a pre-tilted Y cut would also need a Z move. The
+      rotation side does not enter. The sign of ``alpha`` for a Y face has no
+      hardware check.
     """
 
     for name, value in (
@@ -463,85 +496,76 @@ def _face_normal_chamber(
             f"but {pre_tilt_deg!r} was provided. A pre-tilted Y cut would also "
             "need a Z move. Use sectioning_axis 'Z' for a pre-tilted sample."
         )
-    sign = 1.0 if sectioning_axis is SectioningAxis.Y_POS else -1.0
-    return (0.0, sign * math.cos(tilt_rad), sign * math.sin(tilt_rad))
+    return (0.0, -math.cos(tilt_rad), math.sin(tilt_rad))
 
 
-def wd_change_per_advance(
+class FaceGeometry(NamedTuple):
+    """How the receding cut face looks to the electron beam, per unit advance.
+
+    The face recedes ``t`` along its normal each slice. Following one point of
+    the material (the derivation is on ``dev/stage_update_design.md``,
+    "Cut-face tracking"):
+
+    - ``face_angle_deg``: the signed angle ``alpha`` from the electron beam
+      (chamber +Z) to the outward face normal, positive toward chamber -Y.
+      For ``Z`` it equals ``s * pre_tilt_deg + T``. 0 is face-on; 70 is the
+      EBSD geometry of the FIB-only example. ``|alpha| >= 90`` means the beam
+      cannot see the face.
+    - ``wd_per_advance``: ``cos(alpha)``, um of working-distance increase per
+      um of advance. Negative when the beam cannot see the face.
+    - ``image_shift_per_advance``: ``sin(alpha)``, um of shift across the
+      image per um of advance, with zero scan rotation.
+    - ``box_y_per_advance``: ``-tan(alpha)``, um of EDAX ``y_start_um`` change
+      per um of advance. EDAX places the box in a tilt-corrected frame, so the
+      image shift is divided by ``cos(alpha)``; the minus sign moves the box
+      up (EDAX ``-y``), back onto the same material. Signed infinity for an
+      edge-on face (``|cos(alpha)| < EDGE_ON_COS_MIN``).
+    """
+
+    face_angle_deg: float
+    wd_per_advance: float
+    image_shift_per_advance: float
+    box_y_per_advance: float
+
+
+def face_geometry(
     *,
     sectioning_axis: SectioningAxis,
     pre_tilt_deg: float,
     stage_tilt_deg: float,
-    rotation_side_sign: int = 1,
-) -> float:
-    """Return k, the electron-beam WD change per unit advance of the cut face.
+    rotation_side_sign: int,
+) -> FaceGeometry:
+    """Return the :class:`FaceGeometry` of a step's view of the cut face.
 
-    ``k = |a . b|``, where ``a`` is the direction the face recedes
-    (:func:`_face_normal_chamber`) and ``b = (0, 0, -1)`` is the electron beam.
+    - ``Z``: ``alpha = s * pre_tilt_deg + stage_tilt_deg``. This covers laser
+      sectioning and the static FIB geometry, where the ion beam runs parallel
+      to the pre-tilted plane (the FIB-only minimum working example: pre-tilt
+      36 deg, EBSD at T = 34 deg with fsl_mill, alpha = 70 deg).
+    - ``Y_POS``, ``Y_NEG``: ``alpha = 90 - T``. ``rotation_side_sign`` does
+      not enter.
 
-    - ``Z``: ``k = |cos(alpha)|`` with ``alpha = s * pre_tilt_deg + stage_tilt_deg``.
-    - ``Y_POS``, ``Y_NEG`` (``pre_tilt_deg`` must be 0): ``k = |sin(stage_tilt_deg)|``.
-
-    ``rotation_side_sign`` is +1 for ``fsl_mill`` and -1 for ``fib_mill``, the
-    sign the verified +Z stage move uses for Y. It matters only for ``Z``.
-
-    k is never negative: the electron beam sees the cut face only from the open
-    trench side, so the face recedes away from the beam and the working distance
-    grows. The user confirmed this sign on hardware for a FIB-only cut
-    (2026-12-03). The Z-axis value follows from the same geometry and has not
-    been measured. The derivation is on ``dev/stage_update_design.md``.
-    Units: degrees in, mm per mm out.
+    ``rotation_side_sign`` is ``s`` from :func:`rotation_side_sign`.
+    Units: degrees in.
     """
 
-    face = _face_normal_chamber(
+    normal = _face_outward_normal_chamber(
         sectioning_axis=sectioning_axis,
         pre_tilt_deg=pre_tilt_deg,
         stage_tilt_deg=stage_tilt_deg,
         rotation_side_sign=rotation_side_sign,
     )
-    return abs(face[2])
-
-
-def scan_box_shift_um(
-    *,
-    beam_advance_um: float,
-    sectioning_axis: SectioningAxis,
-    pre_tilt_deg: float,
-    stage_tilt_deg: float,
-    rotation_side_sign: int = 1,
-) -> float:
-    """Return how far the cut face's top edge moves in the electron image, in um.
-
-    The face recedes ``beam_advance_um`` along ``a`` (:func:`_face_normal_chamber`).
-    The image shows the component perpendicular to the electron beam, with no
-    tilt correction (user, 2026-12-04: the EBSD step is viewed uncorrected). With
-    zero scan rotation that component is along chamber Y, so the shift is
-    ``B * |a_Y|``. The result is a magnitude. The sign is not derived yet
-    (design page, EBSD scan-box shift, check A).
-
-    UNVERIFIED on hardware: the sign, and that EDAX places its scan box in this
-    image frame (hardware check 7b). Nothing calls this function in the slice
-    loop yet.
-
-    Raises ``ValueError`` when ``beam_advance_um`` is negative.
-    """
-
-    if (
-        not isinstance(beam_advance_um, (int, float))
-        or isinstance(beam_advance_um, bool)
-        or beam_advance_um < 0
-    ):
-        raise ValueError(
-            f"beam_advance_um must be a number of 0 or greater, but "
-            f"{beam_advance_um!r} was provided."
-        )
-    face = _face_normal_chamber(
-        sectioning_axis=sectioning_axis,
-        pre_tilt_deg=pre_tilt_deg,
-        stage_tilt_deg=stage_tilt_deg,
-        rotation_side_sign=rotation_side_sign,
+    cos_alpha = normal[2]
+    sin_alpha = -normal[1]
+    if abs(cos_alpha) < EDGE_ON_COS_MIN:
+        box = math.copysign(math.inf, -sin_alpha)
+    else:
+        box = -sin_alpha / cos_alpha
+    return FaceGeometry(
+        face_angle_deg=math.degrees(math.atan2(sin_alpha, cos_alpha)),
+        wd_per_advance=cos_alpha,
+        image_shift_per_advance=sin_alpha,
+        box_y_per_advance=box,
     )
-    return beam_advance_um * abs(face[1])
 
 
 class LineFit(NamedTuple):
@@ -556,8 +580,9 @@ def line_fit(*, x: Sequence[float], y: Sequence[float]) -> LineFit:
     """Fit ``y`` against ``x`` by ordinary least squares.
 
     The hardware check scripts use it to turn logged rows into one number:
-    the slope of autofocus WD against beam advance (compare ``k``), and of
-    the alignment residual against beam advance (compare ``|cos(alpha)|``).
+    the slope of autofocus WD against beam advance (compare
+    ``FaceGeometry.wd_per_advance``), and of the alignment residual against
+    beam advance (compare ``FaceGeometry.image_shift_per_advance``).
     Needs at least 2 points and 2 distinct ``x`` values.
     """
 
@@ -699,3 +724,129 @@ def pattern_advance_parse(
     if not isinstance(sign, int) or isinstance(sign, bool) or sign not in (1, -1):
         raise ValueError(f"{where}.sign must be 1 or -1, but {sign!r} was provided.")
     return PatternAdvance(axis=axis, sign=sign)
+
+
+class CutFaceSettings(NamedTuple):
+    """How a step follows the receding cut face (``track_cut_face``, 1.3).
+
+    ``factory`` fills it. ``enabled`` comes from ``step_general.track_cut_face``
+    (default true for electron-beam image, EBSD, and EDS steps). The factors
+    come from :class:`FaceGeometry`:
+
+    - ``face_angle_deg``: for the pre-flight printout; ``None`` when the
+      geometry cannot be computed and the correction is zero anyway
+      (``every_slice``).
+    - ``wd_per_advance``: ``cos(alpha)``, um of WD per um of beam-side advance.
+    - ``box_y_per_advance``: ``-tan(alpha)``, um of EDAX ``y_start_um`` per um
+      of beam-side advance; ``None`` for a step without a tracked EDAX box.
+    """
+
+    enabled: bool = False
+    face_angle_deg: Optional[float] = None
+    wd_per_advance: float = 0.0
+    box_y_per_advance: Optional[float] = None
+
+
+class CutFaceTrack(NamedTuple):
+    """One slice's cut-face correction, in microns.
+
+    ``wd_change_um`` is added to the configured working distance.
+    ``box_y_shift_um`` is added to the EDAX ``y_start_um`` (negative: the box
+    moves up), or ``None`` without a tracked box. Both are 0 when the
+    beam-side advance is 0 (``every_slice``).
+    """
+
+    beam_advance_um: float
+    wd_change_um: float
+    box_y_shift_um: Optional[float]
+
+
+def track_cut_face_parse(*, value: Any, step_name: str) -> Optional[bool]:
+    """Validate ``step_general.track_cut_face``: ``None``, ``True``, or ``False``.
+
+    ``None`` means the key is absent, and ``factory`` applies the default for
+    the step type. The checks that need the step are in ``factory``.
+    """
+
+    if value is None or isinstance(value, bool):
+        return value
+    raise ValueError(
+        f"In step '{step_name}', step_general.track_cut_face must be true or "
+        f"false, but {value!r} was provided."
+    )
+
+
+def cut_face_track(
+    *, settings: CutFaceSettings, beam_advance_um: float
+) -> CutFaceTrack:
+    """Return one slice's WD change and EDAX box shift for a beam-side advance.
+
+    ``beam_advance_um`` is ``B_n`` from :func:`split`: 0 for ``every_slice``,
+    so the working distance and the box stay at their configured values.
+    WD change ``= B_n * cos(alpha)``; box shift ``= -B_n * tan(alpha)``.
+    """
+
+    if (
+        not isinstance(beam_advance_um, (int, float))
+        or isinstance(beam_advance_um, bool)
+        or beam_advance_um < 0
+    ):
+        raise ValueError(
+            f"beam_advance_um must be a number of 0 or greater, but "
+            f"{beam_advance_um!r} was provided."
+        )
+    if not settings.enabled:
+        return CutFaceTrack(
+            beam_advance_um=float(beam_advance_um),
+            wd_change_um=0.0,
+            box_y_shift_um=None,
+        )
+    box = None
+    if settings.box_y_per_advance is not None:
+        box = beam_advance_um * settings.box_y_per_advance if beam_advance_um else 0.0
+    return CutFaceTrack(
+        beam_advance_um=float(beam_advance_um),
+        wd_change_um=beam_advance_um * settings.wd_per_advance,
+        box_y_shift_um=box,
+    )
+
+
+def cut_face_summary_compose(
+    *,
+    step_name: str,
+    settings: CutFaceSettings,
+    slice_thickness_um: float,
+    mode: StageUpdateMode,
+) -> Optional[str]:
+    """Return the pre-flight line that states how a step follows the cut face.
+
+    Returns ``None`` when the step does not track the face. The line gives the
+    face angle and the per-slice WD and box change, so a wrong
+    ``rotation_side`` or ``pre_tilt_deg`` shows up before the run.
+    """
+
+    if not settings.enabled:
+        return None
+    if mode is StageUpdateMode.EVERY_SLICE:
+        angle = (
+            ""
+            if settings.face_angle_deg is None
+            else f"face angle {settings.face_angle_deg:.4g} deg; "
+        )
+        return (
+            f"Step '{step_name}' cut face: {angle}the stage takes up the advance "
+            "(every_slice), so the WD and the EDAX box stay at their configured "
+            "values."
+        )
+    parts = [
+        f"Step '{step_name}' cut face: face angle "
+        f"{settings.face_angle_deg:.4g} deg from the electron beam",
+        f"WD {settings.wd_per_advance * slice_thickness_um * 1e3:+.4g} nm per "
+        f"{slice_thickness_um:.4g} um slice",
+    ]
+    if settings.box_y_per_advance is not None:
+        parts.append(
+            f"EDAX y_start_um "
+            f"{settings.box_y_per_advance * slice_thickness_um * 1e3:+.4g} nm per slice"
+        )
+    return "; ".join(parts) + "."

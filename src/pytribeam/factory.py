@@ -133,6 +133,8 @@ __all__ = [
     "beam_shift_limit_um",
     "alignment_settings",
     "autofocus_settings",
+    "step_face_geometry",
+    "cut_face_settings",
     "step",
     "string_to_res",
     "valid_string_resolution",
@@ -3513,10 +3515,15 @@ def validate_fib_selected_area_settings(
 # Version-1.3-only keys. Files at earlier versions that contain them fail with a
 # message naming the version, instead of having the keys silently ignored.
 _V13_GENERAL_KEYS = ("stage_update_mode", "stage_update_interval_um")
-_V13_STEP_GENERAL_KEYS = ("alignment", "autofocus")
+_V13_STEP_GENERAL_KEYS = ("alignment", "autofocus", "track_cut_face")
 _HOOK_STEP_TYPES = (
     tbt.StepType.IMAGE,
     tbt.StepType.FIB,
+    tbt.StepType.EBSD,
+    tbt.StepType.EDS,
+)
+_CUT_FACE_STEP_TYPES = (
+    tbt.StepType.IMAGE,
     tbt.StepType.EBSD,
     tbt.StepType.EDS,
 )
@@ -3544,8 +3551,8 @@ def beam_shift_limit_um(*, microscope: tbt.Microscope, beam: tbt.Beam) -> float:
     is reachable on either axis in either direction.
 
     The bounds are in meters. The simulator reports +/- 1 m for both beams.
-    On the microscope the user reports about +/- 50 um (electron) and
-    +/- 25 um (ion); `TestBeamShiftLimit` in tests/test_factory.py checks it.
+    The microscope reads about +/- 26 um (electron) and +/- 50 um (ion)
+    (hardware check 2); `TestBeamShiftLimit` in tests/test_factory.py checks it.
     """
 
     selected_beam = ut.beam_type(beam, microscope)
@@ -3618,14 +3625,12 @@ def autofocus_settings(
     """Validate a step's `autofocus` block against its step.
 
     Parsing (method, keys, types, ranges) is `autofocus.settings_parse`. This
-    function rejects autofocus on FIB, laser, and custom steps. For the
-    sobel_bounded method, a null `wd_change_per_advance` becomes the value
-    computed from the geometry by `advance.wd_change_per_advance`. The face
-    follows `sectioning_axis`: `Z` uses the pre-tilt and the rotation side
-    (fsl_mill or fib_mill); `Y+` and `Y-` need zero pre-tilt and ignore the
-    rotation side. It applies to electron-beam images.
+    function rejects autofocus on FIB, laser, and custom steps. The search
+    starts from the step's predicted cut-face working distance
+    (`cut_face_settings`), so autofocus needs no geometry of its own.
     """
 
+    _ = general_settings, stage_settings
     parsed = autofocus.settings_parse(settings=settings, step_name=step_name)
     if not parsed.enabled:
         return parsed
@@ -3644,39 +3649,136 @@ def autofocus_settings(
             "steps have no image settings. Only image, ebsd, and eds steps can "
             "enable autofocus."
         )
-
-    params = parsed.params
-    if (
-        isinstance(params, autofocus.SobelBoundedSettings)
-        and params.wd_change_per_advance is None
-    ):
-        cut_axis = general_settings.sectioning_axis
-        if image_settings.beam.type != tbt.BeamType.ELECTRON:
-            raise ValueError(
-                f"In step '{step_name}', autofocus.wd_change_per_advance is null, "
-                "but the computed value applies only to electron-beam images. "
-                "Set a number for this ion-beam step."
-            )
-        try:
-            side_sign = stage.rotation_side_sign(
-                rotation_side=stage_settings.rotation_side
-            )
-        except NotImplementedError:
-            if cut_axis is advance.SectioningAxis.Z:
-                raise ValueError(
-                    f"In step '{step_name}', autofocus.wd_change_per_advance is "
-                    f"null, but it cannot be computed for rotation_side "
-                    f"'{stage_settings.rotation_side.value}'. Set a number."
-                ) from None
-            side_sign = 1  # a Y cut's |a_Z| does not depend on the side
-        k = advance.wd_change_per_advance(
-            sectioning_axis=cut_axis,
-            pre_tilt_deg=general_settings.pre_tilt_deg,
-            stage_tilt_deg=stage_settings.initial_position.t_deg,
-            rotation_side_sign=side_sign,
-        )
-        parsed = parsed._replace(params=params._replace(wd_change_per_advance=k))
     return parsed
+
+
+def step_face_geometry(
+    *,
+    general_settings: tbt.GeneralSettings,
+    stage_settings: tbt.StageSettings,
+    step_name: str,
+    what: str,
+) -> advance.FaceGeometry:
+    """Return the cut-face geometry a step sees, from the general and stage settings.
+
+    `what` names the setting that needs the geometry, for the error message.
+    A `Z` face needs a rotation side with a sign (fsl_mill or fib_mill). A `Y+`
+    or `Y-` face does not depend on the side.
+    """
+
+    cut_axis = general_settings.sectioning_axis
+    try:
+        side_sign = stage.rotation_side_sign(rotation_side=stage_settings.rotation_side)
+    except NotImplementedError:
+        if cut_axis is advance.SectioningAxis.Z:
+            raise ValueError(
+                f"In step '{step_name}', {what}, but the geometry cannot be "
+                f"computed for rotation_side '{stage_settings.rotation_side.value}'. "
+                "Use fsl_mill or fib_mill."
+            ) from None
+        side_sign = 1  # a Y cut's face does not depend on the side
+    return advance.face_geometry(
+        sectioning_axis=cut_axis,
+        pre_tilt_deg=general_settings.pre_tilt_deg,
+        stage_tilt_deg=stage_settings.initial_position.t_deg,
+        rotation_side_sign=side_sign,
+    )
+
+
+def cut_face_settings(
+    *,
+    value,
+    general_settings: tbt.GeneralSettings,
+    step_name: str,
+    step_type: tbt.StepType,
+    operation_settings,
+    stage_settings: tbt.StageSettings,
+) -> advance.CutFaceSettings:
+    """Decide whether a step follows the receding cut face, and fill its factors.
+
+    `value` is `step_general.track_cut_face` (true, false, or absent). Absent
+    means true for image, EBSD, and EDS steps that image with the electron
+    beam, and false otherwise. True on any other step is an error.
+
+    A tracked step gets `cos(alpha)` for the WD and, on an EBSD step with
+    EBSD_OEM 'EDAX' and a scan box, `-tan(alpha)` for the EDAX box. The
+    geometry checks apply only when the stage does not take up the whole
+    advance (`never`, `interval`): with `every_slice` the correction is zero,
+    so files that run today keep running.
+    """
+
+    where = f"In step '{step_name}', step_general.track_cut_face"
+    requested = advance.track_cut_face_parse(value=value, step_name=step_name)
+    image_settings = operation_image_settings(operation_settings)
+    eligible = (
+        step_type in _CUT_FACE_STEP_TYPES
+        and image_settings is not None
+        and image_settings.beam.type == tbt.BeamType.ELECTRON
+    )
+    if requested is True and not eligible:
+        raise ValueError(
+            f"{where} is true, but only "
+            f"{[t.value for t in _CUT_FACE_STEP_TYPES]} steps that image with the "
+            "electron beam look at the cut face. Remove the key or set it to false."
+        )
+    if requested is False or not eligible:
+        return advance.CutFaceSettings()
+
+    scan_box = getattr(operation_settings, "scan_box", None)
+    has_box = (
+        step_type == tbt.StepType.EBSD
+        and general_settings.EBSD_OEM == tbt.ExternalDeviceOEM.EDAX
+        and scan_box is not None
+    )
+    zero_advance = (
+        general_settings.stage_update_mode is advance.StageUpdateMode.EVERY_SLICE
+    )
+    try:
+        geometry = step_face_geometry(
+            general_settings=general_settings,
+            stage_settings=stage_settings,
+            step_name=step_name,
+            what="the step tracks the cut face",
+        )
+    except ValueError as error:
+        if zero_advance:
+            return advance.CutFaceSettings(enabled=True)
+        raise ValueError(
+            f"{error} Or set step_general.track_cut_face: false for this step."
+        ) from None
+    if zero_advance:
+        return advance.CutFaceSettings(
+            enabled=True, face_angle_deg=geometry.face_angle_deg
+        )
+
+    angle = geometry.face_angle_deg
+    if geometry.wd_per_advance <= 0.0:
+        raise ValueError(
+            f"{where}: the face angle is {angle:.4g} deg, so the electron beam "
+            "cannot see the cut face. Check pre_tilt_deg, t_deg, and "
+            "rotation_side, or set track_cut_face: false for this step."
+        )
+    box = None
+    if has_box:
+        if angle <= 0.0:
+            raise ValueError(
+                f"{where}: the face angle is {angle:.4g} deg. The EDAX scan-box "
+                "shift is derived only for a positive face angle. Check "
+                "rotation_side, or set track_cut_face: false for this step."
+            )
+        if math.isinf(geometry.box_y_per_advance):
+            raise ValueError(
+                f"{where}: the cut face is edge-on to the electron beam (face "
+                f"angle {angle:.4g} deg), so the EDAX scan-box shift is "
+                "unbounded. Set track_cut_face: false for this step."
+            )
+        box = geometry.box_y_per_advance
+    return advance.CutFaceSettings(
+        enabled=True,
+        face_angle_deg=angle,
+        wd_per_advance=geometry.wd_per_advance,
+        box_y_per_advance=box,
+    )
 
 
 def _version_1_3_keys_reject(
@@ -3838,6 +3940,15 @@ def step(
         stage_settings=stage_settings,
     )
 
+    parsed_cut_face_settings = cut_face_settings(
+        value=step_general_db.get("track_cut_face"),
+        general_settings=general_settings,
+        step_name=step_name,
+        step_type=step_type,
+        operation_settings=operation_settings,
+        stage_settings=stage_settings,
+    )
+
     mode_warning = advance.mode_warning_compose(
         mode=general_settings.stage_update_mode,
         step_name=step_name,
@@ -3855,6 +3966,7 @@ def step(
         operation_settings=operation_settings,
         alignment_settings=parsed_alignment_settings,
         autofocus_settings=parsed_autofocus_settings,
+        cut_face_settings=parsed_cut_face_settings,
     )
 
     return step_object

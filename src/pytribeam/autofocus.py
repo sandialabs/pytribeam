@@ -17,6 +17,7 @@ from __future__ import annotations
 import time
 import warnings
 from enum import Enum
+from pathlib import Path
 from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -42,6 +43,7 @@ __all__ = [
     "search_bounded",
     "sobel_variance",
     "frame_at_wd",
+    "frame_save",
     "run",
 ]
 
@@ -74,8 +76,10 @@ class AutofocusMethod(Enum):
 class WDGuess(Enum):
     """Where the autofocus search window centers.
 
-    Both follow the expected cut-face position: ``k * B_n`` is added, where
-    ``B_n`` is the beam-side advance and ``k`` is ``wd_change_per_advance``.
+    Both start from the predicted cut-face working distance
+    ``WD_n = working_dist_mm + B_n * cos(alpha)`` (``advance.cut_face_track``),
+    where ``B_n`` is the beam-side advance. Untracked steps have ``WD_n``
+    equal to ``working_dist_mm``.
     """
 
     NOMINAL_PLUS_ADVANCE = "nominal_plus_advance"
@@ -85,20 +89,19 @@ class WDGuess(Enum):
 class SobelBoundedSettings(NamedTuple):
     """Parameters of the ``sobel_bounded`` routine.
 
-    Defaults are the values the first FIB-only experiments used.
-    ``wd_change_per_advance`` is ``None`` after parsing when the YAML leaves it
-    ``null``; ``factory.step`` replaces it with the value computed from the
-    step geometry (``advance.wd_change_per_advance``).
+    Defaults are the values the first FIB-only experiments used, except
+    ``save_frames`` (new; default off). With ``save_frames`` the routine writes
+    every frame it scores to the frames directory the caller passes.
     """
 
     wd_guess: WDGuess = WDGuess.NOMINAL_PLUS_ADVANCE
-    wd_change_per_advance: Optional[float] = None
     search_range_mm: float = 0.2
     resolution_width_px: int = 768
     hfw_mm: float = 0.020
     dwell_us: float = 3.0
     tolerance_um: float = 1.0
     max_iterations: int = 15
+    save_frames: bool = False
 
 
 class AutofocusSettings(NamedTuple):
@@ -166,8 +169,8 @@ class MethodEntry(NamedTuple):
     """One registry entry: the method's settings record, parser, and routine.
 
     ``run`` has the signature
-    ``run(*, microscope, beam_name, params, guess_wd_mm, sleep)`` and returns
-    an ``AutofocusResult``.
+    ``run(*, microscope, beam_name, params, guess_wd_mm, sleep, frames_dir)``
+    and returns an ``AutofocusResult``.
     """
 
     settings_type: type
@@ -201,13 +204,6 @@ def _sobel_bounded_parse(*, params: Dict[str, Any], where: str) -> SobelBoundedS
             )
         wd_guess = WDGuess(guess_value)
 
-    k = params.get("wd_change_per_advance")
-    if k is not None:
-        _number_check(
-            value=k, name=f"{where}.wd_change_per_advance", minimum=0.0, maximum=1.0
-        )
-        k = float(k)
-
     search_range_mm = _number_check(
         value=get("search_range_mm"), name=f"{where}.search_range_mm", positive=True
     )
@@ -234,50 +230,54 @@ def _sobel_bounded_parse(*, params: Dict[str, Any], where: str) -> SobelBoundedS
             f"{where}.max_iterations must be an integer of 1 or greater, but "
             f"{max_iterations!r} was provided."
         )
+    save_frames = get("save_frames")
+    if not isinstance(save_frames, bool):
+        raise ValueError(
+            f"{where}.save_frames must be true or false, but {save_frames!r} "
+            "was provided."
+        )
     return SobelBoundedSettings(
         wd_guess=wd_guess,
-        wd_change_per_advance=k,
         search_range_mm=float(search_range_mm),
         resolution_width_px=int(width),
         hfw_mm=float(hfw_mm),
         dwell_us=float(dwell_us),
         tolerance_um=float(tolerance_um),
         max_iterations=max_iterations,
+        save_frames=save_frames,
     )
 
 
 def wd_guess_mm(
     *,
     wd_guess: WDGuess,
-    nominal_wd_mm: float,
-    wd_change_per_advance: float,
+    predicted_wd_mm: float,
+    wd_per_advance: float,
     beam_advance_um: float,
     previous: Optional[Tuple[float, float]] = None,
 ) -> float:
     """Return the working distance the search window centers on, in mm.
 
-    ``beam_advance_um`` is the beam-side advance ``B_n`` before this slice
-    (``advance.split(...).beam_um``). ``k = wd_change_per_advance`` is never
-    negative, so the guess grows as the cut face recedes from the beam.
+    ``predicted_wd_mm`` is this slice's cut-face working distance ``WD_n``.
+    ``wd_per_advance`` is ``cos(alpha)`` for a tracked step and 0 otherwise.
+    ``beam_advance_um`` is ``B_n`` (``advance.split(...).beam_um``).
 
-    - ``NOMINAL_PLUS_ADVANCE``: ``nominal_wd_mm + k * B_n``.
-    - ``PREVIOUS_PLUS_ADVANCE``: ``WD_prev + k * (B_n - B_prev)``, where
-      ``previous = (WD_prev_mm, B_prev_um)`` is this step's last autofocus run.
-      With ``previous`` ``None`` (no earlier run), it falls back to nominal.
+    - ``NOMINAL_PLUS_ADVANCE``: ``WD_n``.
+    - ``PREVIOUS_PLUS_ADVANCE``: ``WD_prev + cos(alpha) * (B_n - B_prev)``,
+      which is ``WD_prev`` plus the predicted change since that run. Autofocus
+      keeps the drift it found. ``previous = (WD_prev_mm, B_prev_um)`` is this
+      step's last autofocus run; ``None`` falls back to ``WD_n``.
     """
 
     if not isinstance(wd_guess, WDGuess):
         raise TypeError(f"wd_guess must be a WDGuess, not {type(wd_guess)}.")
-    if wd_change_per_advance is None:
-        raise ValueError(
-            "wd_change_per_advance is None. factory.autofocus_settings computes "
-            "it for electron-beam steps; set a number otherwise."
-        )
-    k = wd_change_per_advance
     if wd_guess is WDGuess.PREVIOUS_PLUS_ADVANCE and previous is not None:
         previous_wd_mm, previous_advance_um = previous
-        return previous_wd_mm + k * (beam_advance_um - previous_advance_um) * _UM_TO_MM
-    return nominal_wd_mm + k * beam_advance_um * _UM_TO_MM
+        return (
+            previous_wd_mm
+            + wd_per_advance * (beam_advance_um - previous_advance_um) * _UM_TO_MM
+        )
+    return predicted_wd_mm
 
 
 def previous_select(*, rows, slice_number: int) -> Optional[Tuple[float, float]]:
@@ -408,7 +408,11 @@ def _resolution_set(*, scan: LiveScan) -> None:
 
 
 def frame_at_wd(*, scan: LiveScan, wd_m: float):
-    """Set the working distance on the live scan and return the next image data.
+    """Set the working distance on the live scan and return the next image.
+
+    Returns the AutoScript ``AdornedImage`` from ``imaging.get_image()``, the
+    same type ``grab_frame`` returns: ``.data`` holds the pixels and ``.save``
+    writes a TIF with the microscope metadata.
 
     The call order and delays are ported unchanged from
     ``auto_functions.Autofocus.get_image``: set the resolution (0.5 s), wait
@@ -430,7 +434,19 @@ def frame_at_wd(*, scan: LiveScan, wd_m: float):
     width = scan.resolution_width_px
     frame_time_s = width * _RESOLUTION_HEIGHTS_PX[width] * scan.dwell_s
     scan.sleep(1.1 * frame_time_s)
-    return scan.microscope.imaging.get_image().data
+    return scan.microscope.imaging.get_image()
+
+
+def frame_save(*, image, path: Path) -> Path:
+    """Write one autofocus frame to ``path`` with its microscope metadata.
+
+    ``image`` is the ``AdornedImage`` from :func:`frame_at_wd`. Its own
+    ``save`` keeps the metadata, as for every other image the repo writes
+    (``image.collect_single_image``).
+    """
+
+    image.save(str(path))
+    return path
 
 
 def _sobel_bounded_run(
@@ -440,6 +456,7 @@ def _sobel_bounded_run(
     params: SobelBoundedSettings,
     guess_wd_mm: float,
     sleep: Callable[[float], None] = time.sleep,
+    frames_dir: Optional[Path] = None,
 ) -> AutofocusResult:
     """Run ``sobel_bounded`` around ``guess_wd_mm`` and return the result.
 
@@ -447,6 +464,10 @@ def _sobel_bounded_run(
     takes one more frame at the guess and one at the search result, and keeps
     the search result only if it scores strictly higher. Acquisition stops on
     exit, also on error. The caller applies the returned WD to its image.
+
+    With ``params.save_frames``, every scored frame goes to ``frames_dir`` as
+    ``NN_wd_<mm>mm.tif`` (evaluation order), plus ``guess_wd_<mm>mm.tif`` and
+    ``result_wd_<mm>mm.tif`` for the two comparison frames.
     """
 
     scan = LiveScan(
@@ -458,8 +479,24 @@ def _sobel_bounded_run(
         sleep=sleep,
     )
 
-    def score(wd_m):
-        return sobel_variance(image=frame_at_wd(scan=scan, wd_m=wd_m))
+    if params.save_frames:
+        if frames_dir is None:
+            raise ValueError("save_frames is on, but no frames_dir was given.")
+        frames_dir = Path(frames_dir)
+        frames_dir.mkdir(parents=True, exist_ok=True)
+    evaluation = [0]
+
+    def score(wd_m, label=None):
+        frame = frame_at_wd(scan=scan, wd_m=wd_m)
+        if params.save_frames:
+            if label is None:
+                evaluation[0] += 1
+                label = f"{evaluation[0]:02d}"
+            frame_save(
+                image=frame,
+                path=frames_dir / f"{label}_wd_{wd_m * _M_TO_MM:.6f}mm.tif",
+            )
+        return sobel_variance(image=frame.data)
 
     guess_wd_m = guess_wd_mm * _MM_TO_M
     range_m = params.search_range_mm * _MM_TO_M
@@ -475,8 +512,8 @@ def _sobel_bounded_run(
             tolerance_m=params.tolerance_um * _UM_TO_MM * _MM_TO_M,
             max_iterations=params.max_iterations,
         )
-        guess_score = score(guess_wd_m)
-        search_score = score(search.wd_m)
+        guess_score = score(guess_wd_m, label="guess")
+        search_score = score(search.wd_m, label="result")
     finally:
         microscope.imaging.stop_acquisition()
 
@@ -516,11 +553,13 @@ def run(
     beam_name: str,
     guess_wd_mm: float,
     sleep: Callable[[float], None] = time.sleep,
+    frames_dir: Optional[Path] = None,
 ) -> AutofocusResult:
     """Run the step's autofocus method and return its result.
 
     ``settings`` must be enabled. ``beam_name`` is ``"electron"`` or
     ``"ion"`` (``tbt.BeamType`` values). The method's ``run`` does the work.
+    ``frames_dir`` receives the frames when the method saves them.
     """
 
     if not settings.enabled:
@@ -532,6 +571,7 @@ def run(
         params=settings.params,
         guess_wd_mm=guess_wd_mm,
         sleep=sleep,
+        frames_dir=frames_dir,
     )
 
 

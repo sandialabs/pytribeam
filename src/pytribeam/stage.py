@@ -338,21 +338,15 @@ def rotation_side_adjustment(
 def rotation_side_sign(*, rotation_side: tbt.RotationSide) -> int:
     """Return `s`: +1 for `FSL_MILL`, -1 for `FIB_MILL`.
 
-    `s` is the sign of the pre-tilt seen at the step's R orientation. It is the
-    one place that maps `RotationSide` to a sign for the face geometry and the
-    Y cuts. `rotation_side_adjustment` (verified +Z path) keeps its own branches.
+    `s` is the sign of the pre-tilt seen at the step's R orientation. The map
+    lives in `advance.rotation_side_sign`, which `check` also uses.
+    `rotation_side_adjustment` (verified +Z path) keeps its own branches.
 
     ## Raises
 
     - `NotImplementedError`: For `EBEAM_NORMAL` or any other value.
     """
-    if rotation_side == tbt.RotationSide.FSL_MILL:
-        return 1
-    if rotation_side == tbt.RotationSide.FIB_MILL:
-        return -1
-    raise NotImplementedError(
-        f"RotationSide '{rotation_side}' has no sign. Use FSL_MILL or FIB_MILL."
-    )
+    return advance.rotation_side_sign(rotation_side=rotation_side.value)
 
 
 def target_position(

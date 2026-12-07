@@ -2208,11 +2208,12 @@ def autofocus_apply(
 ) -> tbt.ImageSettings:
     """Run the step's autofocus, log it, and return settings with the new WD.
 
-    The guess uses the beam-side advance $B_n$ before this slice
-    (`advance.split`), so slice 1 centers on the configured WD. The old
-    hard-coded block used n times t (slice number times thickness), one slice
-    thickness too far.
-    `previous_plus_advance` reads this step's earlier results from the h5 log.
+    `image_settings` already carries this slice's predicted cut-face WD
+    (`workflow.cut_face_apply`), so `nominal_plus_advance` centers on it.
+    `previous_plus_advance` reads this step's earlier results from the h5 log
+    and adds the predicted change since then (`cos(alpha)` times the change in
+    the beam-side advance $B_n$). With `save_frames`, the frames go to
+    `<exp_dir>/<step name>_autofocus/<slice>/`.
     The returned settings change only `working_dist_mm`.
     """
 
@@ -2245,12 +2246,16 @@ def autofocus_apply(
                 f"Step '{step.name}': no earlier autofocus result in the h5 log "
                 f"before slice {slice_number}. Using nominal_plus_advance."
             )
+    cut_face = step.cut_face_settings
     guess_wd_mm = autofocus.wd_guess_mm(
         wd_guess=params.wd_guess,
-        nominal_wd_mm=beam.settings.working_dist_mm,
-        wd_change_per_advance=params.wd_change_per_advance,
+        predicted_wd_mm=beam.settings.working_dist_mm,
+        wd_per_advance=cut_face.wd_per_advance if cut_face.enabled else 0.0,
         beam_advance_um=beam_advance_um,
         previous=previous,
+    )
+    frames_dir = Path(general_settings.exp_dir).joinpath(
+        f"{step.name}_autofocus", f"{slice_number:04}"
     )
 
     set_view(microscope=microscope, quad=beam.default_view)
@@ -2260,6 +2265,7 @@ def autofocus_apply(
         microscope=microscope,
         beam_name=beam.type.value,
         guess_wd_mm=guess_wd_mm,
+        frames_dir=frames_dir,
     )
     log.autofocus(
         step_number=step.number,

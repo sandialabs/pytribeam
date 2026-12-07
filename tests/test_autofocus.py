@@ -56,13 +56,13 @@ def test_enabled_minimal_uses_minimum_working_example_defaults():
     assert got.method is AutofocusMethod.SOBEL_BOUNDED
     assert got.params == SobelBoundedSettings(
         wd_guess=WDGuess.NOMINAL_PLUS_ADVANCE,
-        wd_change_per_advance=None,
         search_range_mm=0.2,
         resolution_width_px=768,
         hfw_mm=0.020,
         dwell_us=3.0,
         tolerance_um=1.0,
         max_iterations=15,
+        save_frames=False,
     )
 
 
@@ -80,24 +80,24 @@ def test_all_keys_set():
             "enabled": True,
             "method": "sobel_bounded",
             "wd_guess": "previous_plus_advance",
-            "wd_change_per_advance": 0.342,
             "search_range_mm": 0.02,
             "resolution_width_px": 1536,
             "hfw_mm": 0.05,
             "dwell_us": 1,
             "tolerance_um": 0.5,
             "max_iterations": 10,
+            "save_frames": True,
         }
     )
     assert got.params == SobelBoundedSettings(
         wd_guess=WDGuess.PREVIOUS_PLUS_ADVANCE,
-        wd_change_per_advance=0.342,
         search_range_mm=0.02,
         resolution_width_px=1536,
         hfw_mm=0.05,
         dwell_us=1.0,
         tolerance_um=0.5,
         max_iterations=10,
+        save_frames=True,
     )
     assert isinstance(got.params.dwell_us, float)
 
@@ -110,7 +110,6 @@ def test_example_file_block_parses():
             "enabled": True,
             "method": "sobel_bounded",
             "wd_guess": "previous_plus_advance",
-            "wd_change_per_advance": None,
             "search_range_mm": 0.02,
             "resolution_width_px": 768,
             "hfw_mm": 0.02,
@@ -119,8 +118,16 @@ def test_example_file_block_parses():
             "max_iterations": 15,
         }
     )
-    assert got.params.wd_change_per_advance is None
+    assert got.params.wd_guess is WDGuess.PREVIOUS_PLUS_ADVANCE
     assert got.params.search_range_mm == 0.02
+
+
+def test_removed_wd_change_per_advance_is_an_unknown_key():
+    # Removed in 1.3 (decision 53): the predicted cut-face WD is the guess.
+    with pytest.raises(ValueError, match="unknown keys"):
+        _parse(
+            {"enabled": True, "method": "sobel_bounded", "wd_change_per_advance": 1.0}
+        )
 
 
 # --- enabled: errors ----------------------------------------------------------
@@ -152,9 +159,8 @@ def test_enabled_must_be_bool(enabled):
     [
         ("wd_guess", "nominal", "wd_guess must be one of"),
         ("wd_guess", "previous", "wd_guess must be one of"),
-        ("wd_change_per_advance", -0.1, ">= 0.0"),
-        ("wd_change_per_advance", 1.5, "<= 1.0"),
-        ("wd_change_per_advance", True, "must be a number"),
+        ("save_frames", 1, "save_frames must be true or false"),
+        ("save_frames", "yes", "save_frames must be true or false"),
         ("search_range_mm", 0.0, "> 0"),
         ("search_range_mm", -0.2, "> 0"),
         ("resolution_width_px", 1024, "must be one of"),
@@ -196,46 +202,59 @@ def test_settings_parse_is_keyword_only():
 WD_TOL_MM = 1e-12
 
 
-def test_guess_nominal_plus_advance():
-    # 10 mm + 0.788 * 100 um = 10.0788 mm.
+def test_guess_nominal_is_the_predicted_wd():
+    # The cut-face prediction is already in predicted_wd_mm: 10 mm + 100 um *
+    # cos 38 deg = 10.0788 mm. The guess is that number.
     got = af.wd_guess_mm(
         wd_guess=WDGuess.NOMINAL_PLUS_ADVANCE,
-        nominal_wd_mm=10.0,
-        wd_change_per_advance=0.788,
+        predicted_wd_mm=10.0788,
+        wd_per_advance=0.788,
         beam_advance_um=100.0,
     )
     assert got == pytest.approx(10.0788, abs=WD_TOL_MM)
 
 
-def test_guess_slice_one_is_nominal():
-    # B_1 = 0: the old hard-coded block added one slice thickness here.
+def test_guess_slice_one_is_the_configured_wd():
+    # B_1 = 0, so the prediction equals the configured WD.
     got = af.wd_guess_mm(
         wd_guess=WDGuess.NOMINAL_PLUS_ADVANCE,
-        nominal_wd_mm=4.0,
-        wd_change_per_advance=1.0,
+        predicted_wd_mm=4.0,
+        wd_per_advance=1.0,
         beam_advance_um=0.0,
     )
     assert got == 4.0
 
 
-def test_guess_previous_plus_advance():
-    # WD_prev 10.05 mm at B_prev 40 um; now B = 100 um, k = 0.5:
-    # 10.05 + 0.5 * 60 um = 10.08 mm.
+def test_guess_previous_adds_the_predicted_change_since_then():
+    # WD_prev 10.05 mm found at B_prev 40 um; now B = 100 um, cos(alpha) = 0.5:
+    # 10.05 + 0.5 * 60 um = 10.08 mm. Autofocus keeps the drift it found.
     got = af.wd_guess_mm(
         wd_guess=WDGuess.PREVIOUS_PLUS_ADVANCE,
-        nominal_wd_mm=10.0,
-        wd_change_per_advance=0.5,
+        predicted_wd_mm=10.05,
+        wd_per_advance=0.5,
         beam_advance_um=100.0,
         previous=(10.05, 40.0),
     )
     assert got == pytest.approx(10.08, abs=WD_TOL_MM)
 
 
-def test_guess_previous_without_history_falls_back_to_nominal():
+def test_guess_previous_untracked_step_keeps_the_previous_wd():
+    # An untracked step has wd_per_advance 0, so the guess is WD_prev.
     got = af.wd_guess_mm(
         wd_guess=WDGuess.PREVIOUS_PLUS_ADVANCE,
-        nominal_wd_mm=10.0,
-        wd_change_per_advance=0.5,
+        predicted_wd_mm=10.0,
+        wd_per_advance=0.0,
+        beam_advance_um=100.0,
+        previous=(10.03, 40.0),
+    )
+    assert got == pytest.approx(10.03, abs=WD_TOL_MM)
+
+
+def test_guess_previous_without_history_falls_back_to_the_prediction():
+    got = af.wd_guess_mm(
+        wd_guess=WDGuess.PREVIOUS_PLUS_ADVANCE,
+        predicted_wd_mm=10.05,
+        wd_per_advance=0.5,
         beam_advance_um=100.0,
         previous=None,
     )
@@ -245,22 +264,12 @@ def test_guess_previous_without_history_falls_back_to_nominal():
 def test_guess_nominal_ignores_previous():
     got = af.wd_guess_mm(
         wd_guess=WDGuess.NOMINAL_PLUS_ADVANCE,
-        nominal_wd_mm=10.0,
-        wd_change_per_advance=0.5,
+        predicted_wd_mm=10.05,
+        wd_per_advance=0.5,
         beam_advance_um=100.0,
         previous=(11.0, 0.0),
     )
     assert got == pytest.approx(10.05, abs=WD_TOL_MM)
-
-
-def test_guess_requires_k():
-    with pytest.raises(ValueError, match="wd_change_per_advance"):
-        af.wd_guess_mm(
-            wd_guess=WDGuess.NOMINAL_PLUS_ADVANCE,
-            nominal_wd_mm=10.0,
-            wd_change_per_advance=None,
-            beam_advance_um=0.0,
-        )
 
 
 # --- previous_select ------------------------------------------------------------
@@ -440,18 +449,34 @@ class _FakeMicroscope:
 
     def _image(self):
         sigma = 0.3 + self.blur_px_per_um * abs(self.electron.wd_m - self.focus_m) * 1e6
-        return SimpleNamespace(data=gaussian_filter(self._pattern, sigma=sigma))
+        return _FakeAdornedImage(
+            data=gaussian_filter(self._pattern, sigma=sigma),
+            wd_m=self.electron.wd_m,
+        )
+
+
+class _FakeAdornedImage:
+    """Stands in for AutoScript's AdornedImage: pixels plus a metadata save."""
+
+    def __init__(self, data, wd_m):
+        self.data = data
+        self.wd_m = wd_m
+
+    def save(self, path):
+        # A text file marks that the image's own save ran, with its metadata.
+        with open(path, "w") as file:
+            file.write(f"AdornedImage WD {self.wd_m!r}\n")
 
 
 def _enabled(**params):
     return af.AutofocusSettings(
         enabled=True,
         method=AutofocusMethod.SOBEL_BOUNDED,
-        params=SobelBoundedSettings(wd_change_per_advance=1.0, **params),
+        params=SobelBoundedSettings(**params),
     )
 
 
-def _run(scope, guess_wd_mm, **params):
+def _run(scope, guess_wd_mm, frames_dir=None, **params):
     sleeps = []
     result = af.run(
         settings=_enabled(**params),
@@ -459,8 +484,39 @@ def _run(scope, guess_wd_mm, **params):
         beam_name="electron",
         guess_wd_mm=guess_wd_mm,
         sleep=sleeps.append,
+        frames_dir=frames_dir,
     )
     return result, sleeps
+
+
+def test_run_saves_every_frame_when_asked(tmp_path):
+    scope = _FakeMicroscope(focus_m=10.05e-3)
+    frames_dir = tmp_path / "step_autofocus" / "0003"
+    result, _ = _run(scope, guess_wd_mm=10.0, frames_dir=frames_dir, save_frames=True)
+    names = sorted(p.name for p in frames_dir.iterdir())
+    numbered = [n for n in names if n[:2].isdigit()]
+    assert len(numbered) == result.evaluations
+    assert numbered[0].startswith("01_wd_")
+    assert [n for n in names if n.startswith("guess_wd_")] == [
+        f"guess_wd_{10.0:.6f}mm.tif"
+    ]
+    assert len([n for n in names if n.startswith("result_wd_")]) == 1
+    assert all(n.endswith("mm.tif") for n in names)
+    # Each file comes from the image's own save, with the WD it was taken at.
+    guess = (frames_dir / f"guess_wd_{10.0:.6f}mm.tif").read_text()
+    assert guess == f"AdornedImage WD {10.0e-3!r}\n"
+
+
+def test_run_saves_nothing_by_default(tmp_path):
+    scope = _FakeMicroscope(focus_m=10.05e-3)
+    _run(scope, guess_wd_mm=10.0, frames_dir=tmp_path / "frames")
+    assert not (tmp_path / "frames").exists()
+
+
+def test_run_save_frames_needs_a_directory():
+    scope = _FakeMicroscope(focus_m=10.05e-3)
+    with pytest.raises(ValueError, match="frames_dir"):
+        _run(scope, guess_wd_mm=10.0, save_frames=True)
 
 
 def test_run_finds_focus_within_tolerance():

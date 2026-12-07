@@ -1,0 +1,214 @@
+config_file_version: 1.3
+general:
+  slice_thickness_um: 0.1
+  max_slice_num: 300
+  pre_tilt_deg: 36.0
+  sectioning_axis: Z
+  stage_update_mode: never
+  stage_update_interval_um: null
+  stage_translational_tol_um: 0.5
+  stage_angular_tol_deg: 0.02
+  connection_host: localhost
+  connection_port: null
+  EBSD_OEM: EDAX
+  EDS_OEM: null
+  EDAX_settings:
+    connection:
+      host: 192.168.0.10
+      port: 8301
+    save_directory: E:/edax_projects
+    project_name: sample01
+  exp_dir: C:/experiments/sample01
+  h5_log_name: log
+  step_count: 3
+steps:
+  fib_slice:
+    step_general:
+      step_type: fib
+      step_number: 1
+      frequency: 1
+      stage:
+        rotation_side: fib_mill
+        initial_position:
+          x_mm: 1.0
+          y_mm: 2.0
+          z_mm: 5.8
+          t_deg: -2.0
+          r_deg: -115.0
+      alignment:
+        enabled: true
+        reference_image_path: C:/experiments/sample01/templates/ion_reference.tif
+        reference_patch_path: C:/experiments/sample01/templates/ion_fiducial.tif
+        match_threshold: 0.8
+        max_pixel_shift: 2.0
+        max_iterations: 5
+        max_beam_shift_um: null
+        max_residual_for_pattern_shift_um: 5.0
+        use_beam_shift: true
+        use_pattern_shift: true
+        save_debug_images: true
+        debug_dir: null
+    image:
+      beam:
+        type: ion
+        voltage_kv: 30.0
+        voltage_tol_kv: 1.5
+        current_na: 200.0
+        current_tol_na: 10.0
+        hfw_mm: 0.5
+        working_dist_mm: 16.5
+        dynamic_focus: null
+        tilt_correction: null
+      detector:
+        type: ETD
+        mode: SecondaryElectrons
+        brightness: null
+        contrast: null
+        auto_cb:
+          left: 0.0
+          width: 1.0
+          top: 0.0
+          height: 0.25
+      scan:
+        rotation_deg: 0.0
+        dwell_time_us: 0.5
+        resolution: 1536x1024
+      bit_depth: 8
+    mill:
+      beam:
+        type: ion
+        voltage_kv: 30.0
+        voltage_tol_kv: 1.5
+        current_na: 200.0
+        current_tol_na: 10.0
+        hfw_mm: 0.259
+        working_dist_mm: 16.5
+        dynamic_focus: null
+        tilt_correction: null
+      pattern:
+        application_file: Si-ccs
+        advance:
+          axis: y
+          sign: 1
+        type:
+          rectangle:
+            center:
+              x_um: null
+              y_um: null
+            width_um: null
+            height_um: null
+            depth_um: null
+            scan_direction: null
+            scan_type: null
+          regular_cross_section:
+            center:
+              x_um: null
+              y_um: null
+            width_um: null
+            height_um: null
+            depth_um: null
+            scan_direction: null
+            scan_type: null
+          cleaning_cross_section:
+            center:
+              x_um: -5.0
+              y_um: -43.2
+            width_um: 200.0
+            height_um: 5.0
+            depth_um: 10.0
+            scan_direction: BottomToTop
+            scan_type: Serpentine
+          selected_area:
+            dwell_us: null
+            repeats: null
+            recipe_file: null
+            mask_file: null
+  sem_face:
+    step_general:
+      step_type: image
+      step_number: 2
+      frequency: 1
+      stage:
+        rotation_side: fib_mill   # same R as fib_slice, so the same side
+        initial_position:
+          x_mm: 1.0
+          y_mm: 1.9
+          z_mm: 5.8
+          t_deg: 36.0
+          r_deg: -115.0
+      # track_cut_face defaults to true: face-on (alpha = 0), +0.1 um WD per slice
+    beam:
+      type: electron
+      voltage_kv: 30.0
+      voltage_tol_kv: 1.5
+      current_na: 25.6
+      current_tol_na: 1.28
+      hfw_mm: 0.12
+      working_dist_mm: 5.0
+      dynamic_focus: false
+      tilt_correction: false
+    detector:
+      type: TLD
+      mode: SecondaryElectrons
+      brightness: 0.1
+      contrast: 0.45
+      auto_cb:
+        left: null
+        width: null
+        top: null
+        height: null
+    scan:
+      rotation_deg: 0.0
+      dwell_time_us: 3.0
+      resolution: 6144x4096
+    bit_depth: 8
+  ebsd_map:
+    step_general:
+      step_type: ebsd
+      step_number: 3
+      frequency: 1
+      stage:
+        rotation_side: fsl_mill   # R rotated 180 deg from fib_slice
+        initial_position:
+          x_mm: -5.25
+          y_mm: 5.19
+          z_mm: 5.8
+          t_deg: 34.0
+          r_deg: 65.0
+      # track_cut_face defaults to true: alpha = 70, +34.2 nm WD and
+      # EDAX y_start -274.7 nm per slice
+    beam:
+      type: electron
+      voltage_kv: 20.0
+      voltage_tol_kv: 1.5
+      current_na: 51.0
+      current_tol_na: 2.56
+      hfw_mm: 0.3
+      working_dist_mm: 4.56
+      dynamic_focus: false   # scan_box WD assumes no dynamic focus
+      tilt_correction: false
+    detector:
+      type: TLD
+      mode: SecondaryElectrons
+      brightness: 0.41
+      contrast: 0.27
+      auto_cb:
+        left: null
+        width: null
+        top: null
+        height: null
+    scan:
+      rotation_deg: 0.0
+      dwell_time_us: 0.3
+      resolution: 1536x1024
+    bit_depth: 8
+    concurrent_EDS: false
+    edax_settings:
+      scan_box:
+        x_start_um: -45.0
+        y_start_um: -51.0
+        x_size_um: 80.0
+        y_size_um: 89.0
+        step_size_um: 0.1
+      grid_type: SQUARE
+      save_patterns: true

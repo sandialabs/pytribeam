@@ -73,6 +73,14 @@ In this step, the $30\degree$ rotation of the tilt axis T rotates the Z and Y ax
 
 Note that the magnitude of the stage movement is the same for both axes for both the [laser milling step](#laser-milling-step) and the [electron imaging step](#electron-imaging-step-surface-normal-imaging), but that the sign of the Y axis movement is opposite due to the rotation of the stage. This is the critical functionality of the **rotation_side** parameter.
 
+## Face angle
+
+The face angle $\alpha$ is the angle between the cut-face normal and the electron beam. For **sectioning_axis: Z**, $\alpha = s\,\varphi + T$, with **pre_tilt_deg** $\varphi$, the step's **t_deg** $T$, and $s = +1$ for **fsl_mill**, $-1$ for **fib_mill**. $\alpha = 0°$ means the beam sees the face face-on.
+The face angle sets how far the working distance and the EDAX scan box move per slice when the stage stays put (see [track_cut_face](../config_file/steps/general/index.html#track_cut_face)).
+
+![Face angle for the three steps of the FIB-only example](face_angle.svg)
+*The three steps of the FIB-only example on a 36° pre-tilted holder, viewed from the front door. Left: the FIB step at $T = -2°$ with **fib_mill** gives $\alpha = -38°$, so the ion beam, 52° from the electron beam, runs parallel to the top surface. Middle: the SEM step at the same R and $T = 36°$ sees the face face-on. Right: the EBSD step, rotated 180° in R, at $T = 34°$ with **fsl_mill** gives $\alpha = 70°$. The drawing is to scale in angle only.*
+
 ## Imaging quadrants
 
 `pytribeam` adopts the same imaging view (quad) convention as that of Thermo Fisher Scientific. When the xTUI screen is divdided into 4 quadrants of equal size, the $1^{st}$ quadrant will be in the top left corner, the $2^{nd}$ quadrant in the top right corner, the $3^{rd}$ quadrant in the bottom left corner, and the $4^{th}$ quadrant in the bottom right corner as illustrated below:
@@ -112,6 +120,6 @@ Each convention below is stated where the code makes the number.
 | Pattern advance | patterning | $\text{sign} \cdot B_n$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
 
 The pattern advance and the residual pattern shift are linear only when the ion beam is perpendicular to the sample top surface.
-An EBSD scan box needs a different correction: EBSD images the face with the electron beam at another tilt, and the face direction depends on the **sectioning_axis**. For a **Y-** cut at zero pre-tilt, the edge of the face moves $\lvert\cos T\rvert$ per unit advance in the image plane. For **Z**, it moves $\lvert\sin(s\varphi + T)\rvert$. The [design page](../dev/stage_update_design.md#ebsd-scan-box-shift) has both. pytribeam does not yet shift EBSD scan boxes.
+An EBSD scan box needs a different correction: EBSD images the face with the electron beam at the face angle $\alpha$, which depends on the **sectioning_axis** ($\alpha = s\varphi + T$ for **Z**, $90° - T$ for **Y±**). Per unit of beam-side advance, the face moves $\sin\alpha$ in the image and $\tan\alpha$ in the tilt-corrected sample frame that EDAX uses. [track_cut_face](../config_file/steps/general/index.html#track_cut_face) shifts an EDAX scan box by $-B_n\tan\alpha$ along EDAX $y$, and raises the working distance by $B_n\cos\alpha$. The [design page](../dev/stage_update_design.md#cut-face-tracking-working-distance-and-scan-box) has the derivation.
 
 Both signs are hardware-verified: the first FIB-only experiments converged with the beam-shift rule, and the residual pattern shift placed patterns as intended (user, 2026-12-03).

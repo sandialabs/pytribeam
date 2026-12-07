@@ -52,7 +52,8 @@ def test_dataset_names_match_the_log_writer():
 
 
 def test_autofocus_slope_recovers_k_and_matches_the_geometry(tmp_path):
-    # Y- cut, zero pre-tilt, T = 52 deg: k = sin 52 = 0.78801.
+    # Y- cut, zero pre-tilt, T = 52 deg: alpha = 38 deg. One point of the
+    # material moves cos 38 = sin 52 = 0.788011 along the beam per unit advance.
     k = math.sin(math.radians(52.0))
     path = _autofocus_file(tmp_path / "log.h5", k=k)
     got = check.autofocus_slope_check(

@@ -8,6 +8,7 @@ from PIL import Image as pil_img
 
 # Local
 from pytribeam.constants import Conversions
+import pytribeam.advance as adv
 import pytribeam.insertable_devices as devices
 import pytribeam.factory as factory
 import pytribeam.autofocus as af
@@ -1008,8 +1009,10 @@ class TestCollectImage:
 class TestAutofocusApply:
     """image.autofocus_apply: guess, log, and WD hand-off (autofocus.run faked).
 
-    t = 0.05 um, stage_update_mode never, k = 0.5, configured WD 4.0 mm.
-    The fake routine reports guess + 0.004 mm. Slice n has B_n = (n - 1) t.
+    t = 0.05 um, stage_update_mode never, cos(alpha) = 0.5, configured WD
+    4.0 mm. The image settings carry the predicted WD 4.0 + 0.5 B_n, as
+    `workflow.cut_face_apply` passes them. The fake routine reports
+    guess + 0.004 mm. Slice n has B_n = (n - 1) t.
     """
 
     @staticmethod
@@ -1048,20 +1051,28 @@ class TestAutofocusApply:
             autofocus_settings=af.AutofocusSettings(
                 True,
                 af.AutofocusMethod.SOBEL_BOUNDED,
-                af.SobelBoundedSettings(wd_guess=wd_guess, wd_change_per_advance=0.5),
+                af.SobelBoundedSettings(wd_guess=wd_guess),
+            ),
+            cut_face_settings=adv.CutFaceSettings(
+                enabled=True, face_angle_deg=60.0, wd_per_advance=0.5
             ),
         )
-        settings = tbt.ImageSettings(
-            microscope=None,
-            beam=tbt.ElectronBeam(settings=tbt.BeamSettings(working_dist_mm=4.0)),
-            detector=None,
-            scan=None,
-            bit_depth=None,
-        )
+
+        def predicted(n):
+            wd_mm = 4.0 + 0.5 * (n - 1) * 0.05 * 1e-3
+            return tbt.ImageSettings(
+                microscope=None,
+                beam=tbt.ElectronBeam(settings=tbt.BeamSettings(working_dist_mm=wd_mm)),
+                detector=None,
+                scan=None,
+                bit_depth=None,
+            )
+
+        general.exp_dir = temp_dir
         found = [
             img.autofocus_apply(
                 step=step,
-                image_settings=settings,
+                image_settings=predicted(n),
                 general_settings=general,
                 slice_number=n,
             ).beam.settings.working_dist_mm
@@ -1090,11 +1101,11 @@ class TestAutofocusApply:
             guesses, _ = self._run(
                 monkeypatch, temp_dir, af.WDGuess.PREVIOUS_PLUS_ADVANCE
             )
-        # Every guess is nominal + k * B_n: 4.0, 4.000025, 4.00005 mm.
+        # Every guess is the prediction 4.0 + 0.5 B_n: 4.0, 4.000025, 4.00005 mm.
         assert guesses == pytest.approx([4.0, 4.000025, 4.00005], abs=1e-12)
 
     @pytest.mark.simulated
     def test_previous_plus_advance_reads_the_log(self, monkeypatch, temp_dir):
         guesses, _ = self._run(monkeypatch, temp_dir, af.WDGuess.PREVIOUS_PLUS_ADVANCE)
-        # Each guess is the last logged WD plus k * 0.05 um = 0.000025 mm.
+        # Each guess is the last logged WD plus 0.5 * 0.05 um = 0.000025 mm.
         assert guesses == pytest.approx([4.0, 4.004025, 4.00805], abs=1e-12)

@@ -730,6 +730,11 @@ def create_userguide_badge() -> None:
 
 def build_userguide() -> None:
     print("\n[STEP] Userguide (mdbook)")
+    # The guide includes CLI text that only CI wrote before; write it locally.
+    subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "cli_docs_generate.py")],
+        check=False,
+    )
     try:
         run_to_log(
             ["mdbook", "build", "."], MDBOOK_LOG, spinner_message="Building userguide"

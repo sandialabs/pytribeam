@@ -14,10 +14,10 @@
   - **Y-**: sectioning along the negative y-axis
   - **Z**: sectioning along the positive z-axis
 
-  **Which axis to choose.** The axis sets two things: the stage move, and the direction the cut face recedes. The face direction feeds the autofocus factor $k$ and any EBSD scan-box correction.
+  **Which axis to choose.** The axis sets two things: the stage move, and the direction the cut face recedes. The face direction sets the face angle, which [track_cut_face](../steps/general/index.html#track_cut_face) uses for the per-slice working distance and EDAX scan-box shift.
 
-  - **Z**: laser-style sectioning. The stage Z move, with its Y part for a pre-tilted sample, brings the cut face back to the same place. The face recedes along the top-surface normal. Any **pre_tilt_deg** is allowed, and each step needs a **rotation_side** (see [Reference Frame Conventions](../../reference_frame/index.html#rotation-side)).
-  - **Y+** and **Y-**: thin-slice sectioning, where the cut face recedes along the stage +Y or -Y axis. Validation requires **pre_tilt_deg** of 0.0, because a pre-tilted Y cut would also need a Z move. Every implemented **stage_update_mode** is allowed: **every_slice** suits thick cuts, and **never** suits thin FIB cuts. The **rotation_side** does not change the face direction. It sets the sign of the stage Y move (see below).
+  - **Z**: the cut face is the pre-tilted surface and recedes along its normal. This covers laser sectioning, where the stage Z move (with its Y part for a pre-tilted sample) brings the face back to the same place. It also covers the static FIB geometry on a pre-tilted holder, where the ion beam runs parallel to the pre-tilted surface and planes it. The FIB-only minimum working example is this case: **pre_tilt_deg** 36, the FIB step at **t_deg** −2 (the ion beam, 52° from the electron beam, meets the surface normal at 90°), and the EBSD step at **t_deg** 34 after a 180° rotation (the face at 70° to the electron beam). Any **pre_tilt_deg** is allowed, and each step needs a **rotation_side** (see [Reference Frame Conventions](../../reference_frame/index.html#rotation-side)).
+  - **Y+** and **Y-**: a cross-section face perpendicular to an unpre-tilted top surface, receding along the stage +Y or -Y axis. Validation requires **pre_tilt_deg** of 0.0, because a pre-tilted Y cut would also need a Z move. Every implemented **stage_update_mode** is allowed: **every_slice** suits thick cuts, and **never** suits thin FIB cuts. The **rotation_side** does not change the face direction. It sets the sign of the stage Y move (see below).
   - **X+** and **X-**: not implemented.
 
   **Stage move for Y+ and Y-.** The stage moves only along Y, by the stage part $S_n$ of the advance (see **stage_update_mode** below). With $s = +1$ for **fsl_mill** and $s = -1$ for **fib_mill**, the stage Y move is $-s\,S_n$ for **Y-** and $+s\,S_n$ for **Y+**. The **Y-** signs come from the FIB-only minimum working example. The **Y+** signs are the mirror image and have no hardware check. With **never**, $S_n = 0$ and the stage does not move. **ebeam_normal** is not implemented for Y cuts.
@@ -32,7 +32,7 @@
 
   > [!WARNING]
   > With **never** or **interval**, laser patterns do not yet track the receding cut face, and thin slicing with the laser is not proven. Pre-flight validation prints a warning for each laser step.
-  > EBSD and EDS steps run without a warning. Their scan boxes stay fixed while the face recedes, because the scan-box correction is not derived yet.
+  > EBSD and EDS steps run without a warning. Their working distance and scan box stay fixed while the face recedes, unless the step tracks the cut face ([track_cut_face](../steps/general/index.html#track_cut_face), on by default for electron-beam image, EBSD, and EDS steps).
 
 - **stage_update_interval_um** (*float*, version `1.3`): The advance between stage moves in micron units, a float. Required when **stage_update_mode** is **interval**, and must be a whole multiple of **slice_thickness_um**. It must be `null` for the other modes.
 

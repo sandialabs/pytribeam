@@ -96,6 +96,8 @@ class Constants(NamedTuple):
     - `alignment_dtype` (`np.dtype`): Data type for alignment dataset (residuals in px and um, beam shift in um).
     - `autofocus_dataset_name` (`str`): Name of the dataset for autofocus results.
     - `autofocus_dtype` (`np.dtype`): Data type for autofocus dataset (WD in mm, advance in um).
+    - `working_distance_dataset_name` (`str`): Name of the per-slice working-distance dataset of every imaging step.
+    - `working_distance_dtype` (`np.dtype`): Data type for the working-distance dataset (WD in mm, advance and box in um, angle in deg).
     - `beam_types` (`list of str`): Types of beams (electron/ion).
     - `voltage_tol_ratio` (`float`): Tolerance ratio for voltage.
     - `current_tol_ratio` (`float`): Tolerance ratio for current.
@@ -232,6 +234,20 @@ class Constants(NamedTuple):
             ("Evaluations", "<u4"),
             ("Window Shifts", "<u1"),
             ("On Boundary", "<u1"),
+            ("Timestamp", h5py.special_dtype(vlen=str)),
+            ("UNIX time", "<u8"),
+        ]
+    )
+    working_distance_dataset_name = "Working Distance"
+    working_distance_dtype = np.dtype(
+        [
+            ("Slice", "<u4"),
+            ("Beam Advance", "<f8"),
+            ("WD Configured", "<f8"),
+            ("WD Predicted", "<f8"),
+            ("WD Read Back", "<f8"),
+            ("Face Angle", "<f8"),
+            ("Box Y Start", "<f8"),
             ("Timestamp", h5py.special_dtype(vlen=str)),
             ("UNIX time", "<u8"),
         ]

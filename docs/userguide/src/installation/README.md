@@ -26,7 +26,7 @@ The AutoScript installer installs several Python modules. Expand the section bel
 <summary>Show full AutoScript Python module list</summary>
 
 ```text
-<!-- cmdrun sh -lc "cat ./initial_autoscript_python_modules.txt" -->
+{{#include ./initial_autoscript_python_modules.txt}}
 ```
 </details>
 

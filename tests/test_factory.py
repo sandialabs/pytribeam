@@ -3,6 +3,7 @@ from pathlib import Path
 import platform
 import time
 import copy
+import math
 from types import SimpleNamespace
 import warnings
 
@@ -12,6 +13,7 @@ from schema import SchemaError
 import numpy as np
 
 # Local
+import pytribeam.advance as adv
 import pytribeam.constants as cs
 from pytribeam.constants import Conversions
 import pytribeam.insertable_devices as devices
@@ -1158,8 +1160,10 @@ class TestConfigVersion13:
         assert step.autofocus_settings.enabled is False
 
     @pytest.mark.simulated
-    def test_image_autofocus_computes_wd_change(self, config_factory, microscope):
-        # Base stage: fsl_mill, t_deg 0; base pre-tilt 36 deg. k = |sin(36 deg)|.
+    def test_image_autofocus_rejects_removed_wd_change_per_advance(
+        self, config_factory, microscope
+    ):
+        # Removed in 1.3 (decision 53): the predicted cut-face WD is the guess.
         db, fmt, gs = _v13_load(
             config_factory,
             "general_config.yml",
@@ -1167,20 +1171,22 @@ class TestConfigVersion13:
                 "steps": {
                     "image_test": {
                         "step_general": {
-                            "autofocus": {"enabled": True, "method": "sobel_bounded"}
+                            "autofocus": {
+                                "enabled": True,
+                                "method": "sobel_bounded",
+                                "wd_change_per_advance": 1.0,
+                            }
                         }
                     }
                 }
             },
         )
-        step = _v13_step(microscope, db, fmt, gs)
-        k = step.autofocus_settings.params.wd_change_per_advance
-        # sectioning_axis Z, pre-tilt 36, T 0, fsl_mill: alpha = 36 deg, k = cos 36.
-        assert k == pytest.approx(0.8090, abs=1e-4)
+        with pytest.raises(ValueError, match="unknown keys"):
+            _v13_step(microscope, db, fmt, gs)
 
     @pytest.mark.simulated
-    def test_y_axis_never_uses_the_stage_y_face_for_k(self, config_factory, microscope):
-        # Y- with zero pre-tilt and T = 20 deg: k = sin 20 = 0.3420.
+    def test_y_axis_never_tracks_the_stage_y_face(self, config_factory, microscope):
+        # Y- with zero pre-tilt and T = 20 deg: alpha = 70 deg, cos 70 = 0.34202.
         db, fmt, gs = _v13_load(
             config_factory,
             "general_config.yml",
@@ -1201,8 +1207,10 @@ class TestConfigVersion13:
             },
         )
         step = _v13_step(microscope, db, fmt, gs)
-        k = step.autofocus_settings.params.wd_change_per_advance
-        assert k == pytest.approx(0.3420, abs=1e-4)
+        assert step.autofocus_settings.enabled is True
+        assert step.cut_face_settings.wd_per_advance == pytest.approx(
+            0.3420201433, abs=1e-9
+        )
 
     @pytest.mark.simulated
     @pytest.mark.parametrize(
@@ -1355,3 +1363,243 @@ class TestConfigVersion13:
         )
         with pytest.raises(ValueError, match="require config_file_version 1.3"):
             _v13_step(microscope, db, fmt, gs)
+
+
+# --- step_general.track_cut_face (config 1.3) -----------------------------------
+
+
+def _cut_face_image(value, **general):
+    step_general = {} if value is _ABSENT else {"track_cut_face": value}
+    return {
+        "general": general,
+        "steps": {"image_test": {"step_general": step_general}},
+    }
+
+
+_ABSENT = object()
+
+
+class TestTrackCutFace:
+    @pytest.mark.simulated
+    def test_electron_image_step_tracks_by_default(self, config_factory, microscope):
+        # Base: Z, pre-tilt 36, T 0, fsl_mill: alpha = 36 deg, cos 36 = 0.80902.
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            _cut_face_image(_ABSENT, stage_update_mode="never"),
+        )
+        settings = _v13_step(microscope, db, fmt, gs).cut_face_settings
+        assert settings.enabled is True
+        assert settings.face_angle_deg == pytest.approx(36.0, abs=1e-9)
+        assert settings.wd_per_advance == pytest.approx(0.8090169944, abs=1e-9)
+        assert settings.box_y_per_advance is None
+
+    @pytest.mark.simulated
+    def test_opt_out(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(
+            config_factory,
+            "general_config.yml",
+            _cut_face_image(False, stage_update_mode="never"),
+        )
+        settings = _v13_step(microscope, db, fmt, gs).cut_face_settings
+        assert settings.enabled is False
+        assert settings.wd_per_advance == 0.0
+
+    @pytest.mark.simulated
+    def test_every_slice_tracks_with_zero_correction(self, config_factory, microscope):
+        db, fmt, gs = _v13_load(config_factory, "general_config.yml", {})
+        settings = _v13_step(microscope, db, fmt, gs).cut_face_settings
+        assert settings.enabled is True
+        assert settings.wd_per_advance == 0.0
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize("value", [1, "yes"])
+    def test_bad_value_fails_validation(self, config_factory, microscope, value):
+        db, fmt, gs = _v13_load(
+            config_factory, "general_config.yml", _cut_face_image(value)
+        )
+        with pytest.raises(ValueError, match="track_cut_face must be true or false"):
+            _v13_step(microscope, db, fmt, gs)
+
+    @pytest.mark.simulated
+    def test_autofocus_runs_on_top_of_the_prediction(self, config_factory, microscope):
+        overrides = _cut_face_image(_ABSENT, stage_update_mode="never")
+        overrides["steps"]["image_test"]["step_general"]["autofocus"] = {
+            "enabled": True,
+            "method": "sobel_bounded",
+        }
+        db, fmt, gs = _v13_load(config_factory, "general_config.yml", overrides)
+        step = _v13_step(microscope, db, fmt, gs)
+        assert step.autofocus_settings.enabled is True
+        assert step.cut_face_settings.enabled is True
+
+    @pytest.mark.simulated
+    def test_version_1_2_rejects_the_key(self, config_factory):
+        overrides = _cut_face_image(True)
+        overrides["config_file_version"] = 1.2
+        path = config_factory("general_config.yml", overrides=overrides)
+        yml_format = ut.yml_format(version=1.2)
+        db = ut.yml_to_dict(
+            yml_path_file=path,
+            version=1.2,
+            required_keys=("general", "config_file_version"),
+        )
+        general_settings = factory.general(
+            general_db=ut.general_settings(db, yml_format=yml_format),
+            yml_format=yml_format,
+        )
+        step_name, step_settings = ut.step_settings(
+            db, step_number_key="step_number", step_number_val=1, yml_format=yml_format
+        )
+        with pytest.raises(ValueError, match="require config_file_version 1.3"):
+            factory.step(
+                microscope=None,
+                step_name=step_name,
+                step_settings=step_settings,
+                general_settings=general_settings,
+                yml_format=yml_format,
+            )
+
+
+def _mwe_general(oem=tbt.ExternalDeviceOEM.EDAX, mode=adv.StageUpdateMode.NEVER):
+    # The fields `cut_face_settings` reads, as in fib_mwe/config.yml.
+    return SimpleNamespace(
+        sectioning_axis=tbt.SectioningAxis.Z,
+        pre_tilt_deg=36.0,
+        EBSD_OEM=oem,
+        stage_update_mode=mode,
+    )
+
+
+def _mwe_ebsd(beam=None):
+    image = tbt.ImageSettings(
+        microscope=None,
+        beam=beam or tbt.ElectronBeam(settings=tbt.BeamSettings(working_dist_mm=4.56)),
+        detector=None,
+        scan=None,
+        bit_depth=None,
+    )
+    return tbt.EBSDSettings(
+        image=image,
+        enable_eds=False,
+        scan_box=tbt.EBSDScanBox(
+            x_start_um=-45.0,
+            y_start_um=-51.0,
+            x_size_um=80.0,
+            y_size_um=89.0,
+            step_size_um=0.1,
+        ),
+    )
+
+
+def _mwe_stage(t_deg=34.0, side=tbt.RotationSide.FSL_MILL):
+    return tbt.StageSettings(
+        microscope=None,
+        initial_position=tbt.StagePositionUser(
+            x_mm=-5.251425, y_mm=5.19408, z_mm=5.79025, r_deg=65.100861, t_deg=t_deg
+        ),
+        pretilt_angle_deg=36.0,
+        sectioning_axis=tbt.SectioningAxis.Z,
+        rotation_side=side,
+    )
+
+
+def _mwe_cut_face(value=None, **overrides):
+    values = dict(
+        value=value,
+        general_settings=_mwe_general(),
+        step_name="ebsd_1",
+        step_type=tbt.StepType.EBSD,
+        operation_settings=_mwe_ebsd(),
+        stage_settings=_mwe_stage(),
+    )
+    values.update(overrides)
+    return factory.cut_face_settings(**values)
+
+
+class TestCutFaceGeometry:
+    """`factory.cut_face_settings` against the minimum working example."""
+
+    @pytest.mark.simulated
+    def test_mwe_ebsd_step_matches_the_email_numbers(self):
+        # alpha = 36 + 34 = 70 deg: WD cos 70 = 0.34202, box -tan 70 = -2.74748.
+        got = _mwe_cut_face()
+        assert got.enabled is True
+        assert got.face_angle_deg == pytest.approx(70.0, abs=1e-9)
+        assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
+        assert got.box_y_per_advance == pytest.approx(-2.7474774195, abs=1e-9)
+
+    @pytest.mark.simulated
+    def test_oxford_tracks_the_wd_without_a_box(self):
+        got = _mwe_cut_face(general_settings=_mwe_general(tbt.ExternalDeviceOEM.OXFORD))
+        assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
+        assert got.box_y_per_advance is None
+
+    @pytest.mark.simulated
+    def test_ion_beam_is_not_tracked_by_default(self):
+        ion = _mwe_ebsd(
+            beam=tbt.IonBeam(settings=tbt.BeamSettings(working_dist_mm=16.5))
+        )
+        assert _mwe_cut_face(operation_settings=ion).enabled is False
+
+    @pytest.mark.simulated
+    def test_ion_beam_cannot_opt_in(self):
+        ion = _mwe_ebsd(
+            beam=tbt.IonBeam(settings=tbt.BeamSettings(working_dist_mm=16.5))
+        )
+        with pytest.raises(ValueError, match="image with the electron beam"):
+            _mwe_cut_face(True, operation_settings=ion)
+
+    @pytest.mark.simulated
+    @pytest.mark.parametrize("step_type", [tbt.StepType.FIB, tbt.StepType.CUSTOM])
+    def test_other_steps_are_not_tracked_and_cannot_opt_in(self, step_type):
+        assert _mwe_cut_face(step_type=step_type).enabled is False
+        with pytest.raises(ValueError, match="look at the cut face"):
+            _mwe_cut_face(True, step_type=step_type)
+
+    @pytest.mark.simulated
+    def test_ebeam_normal_has_no_geometry(self):
+        with pytest.raises(ValueError, match="track_cut_face: false"):
+            _mwe_cut_face(stage_settings=_mwe_stage(side=tbt.RotationSide.EBEAM_NORMAL))
+
+    @pytest.mark.simulated
+    def test_ebeam_normal_is_fine_with_every_slice(self):
+        got = _mwe_cut_face(
+            general_settings=_mwe_general(mode=adv.StageUpdateMode.EVERY_SLICE),
+            stage_settings=_mwe_stage(side=tbt.RotationSide.EBEAM_NORMAL),
+        )
+        assert got.enabled is True
+        assert got.wd_per_advance == 0.0
+
+    @pytest.mark.simulated
+    def test_edge_on_box_is_rejected(self):
+        # alpha = 36 + 54 = 90 deg: the face plane contains the beam.
+        with pytest.raises(ValueError, match="edge-on|cannot see"):
+            _mwe_cut_face(stage_settings=_mwe_stage(t_deg=54.0))
+
+    @pytest.mark.simulated
+    def test_hidden_face_is_rejected(self):
+        # alpha = 36 + 60 = 96 deg.
+        with pytest.raises(ValueError, match="cannot see the cut face"):
+            _mwe_cut_face(stage_settings=_mwe_stage(t_deg=60.0))
+
+    @pytest.mark.simulated
+    def test_negative_angle_box_is_rejected(self):
+        # fib_mill at T = 34: alpha = -36 + 34 = -2 deg.
+        with pytest.raises(ValueError, match="positive face angle"):
+            _mwe_cut_face(stage_settings=_mwe_stage(side=tbt.RotationSide.FIB_MILL))
+
+    @pytest.mark.simulated
+    def test_negative_angle_without_a_box_tracks_the_wd(self):
+        got = _mwe_cut_face(
+            general_settings=_mwe_general(tbt.ExternalDeviceOEM.OXFORD),
+            stage_settings=_mwe_stage(side=tbt.RotationSide.FIB_MILL),
+        )
+        assert got.face_angle_deg == pytest.approx(-2.0, abs=1e-9)
+        assert got.wd_per_advance == pytest.approx(
+            math.cos(math.radians(2.0)), abs=1e-12
+        )
+
+    @pytest.mark.simulated
+    def test_opt_out_returns_off(self):
+        assert _mwe_cut_face(False) == adv.CutFaceSettings()

@@ -1,0 +1,385 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="828pt" height="331.2pt" viewBox="0 0 828 331.2" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-06T15:46:25.088303</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 331.2 
+L 828 331.2 
+L 828 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 89.187355 168.656084 
+L 136.374282 205.522552 
+L 135.682327 225.337538 
+L 87.267035 223.646839 
+z
+" clip-path="url(#p8ab1293b59)" style="fill: #9c9c9c; opacity: 0.45; stroke: #666666; stroke-width: 0.8; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 89.187355 168.656084 
+L 136.374282 205.522552 
+L 156.343619 179.962966 
+L 109.156692 143.096498 
+z
+" clip-path="url(#p8ab1293b59)" style="fill: #e8e8e8; stroke: #666666; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_1">
+    <path d="M 49.136564 222.315293 
+L 173.812798 226.669083 
+" clip-path="url(#p8ab1293b59)" style="fill: none; stroke: #9c9c9c; stroke-width: 6"/>
+   </g>
+   <g id="line2d_2">
+    <path d="M 109.156692 143.096498 
+L 156.343619 179.962966 
+" clip-path="url(#p8ab1293b59)" style="fill: none; stroke: #191919; stroke-width: 2.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_3">
+    <path d="M 157.327801 130.071781 
+L 156.802853 129.668611 
+L 156.271294 129.2742 
+L 155.733269 128.888656 
+L 155.188925 128.512086 
+L 154.638412 128.144592 
+L 154.081882 127.786277 
+L 153.519488 127.437238 
+L 152.951384 127.097571 
+L 152.377727 126.767371 
+L 151.798673 126.446726 
+L 151.214383 126.135727 
+L 150.625017 125.834457 
+L 150.030737 125.543001 
+L 149.431707 125.261438 
+L 148.82809 124.989845 
+L 148.220054 124.728298 
+L 147.607764 124.476867 
+L 146.991391 124.235623 
+L 146.371102 124.004632 
+L 145.747068 123.783956 
+L 145.119462 123.573658 
+L 144.488455 123.373793 
+L 143.854221 123.184419 
+L 143.216934 123.005585 
+L 142.57677 122.837343 
+L 141.933905 122.679737 
+L 141.288515 122.532812 
+L 140.640777 122.396608 
+L 139.990871 122.271161 
+L 139.338973 122.156508 
+L 138.685265 122.052678 
+L 138.029925 121.959701 
+L 137.373133 121.877602 
+L 136.71507 121.806404 
+L 136.055918 121.746127 
+L 135.395857 121.696786 
+L 134.735068 121.658396 
+L 134.073734 121.630967 
+L 133.412035 121.614506 
+L 132.750155 121.609019 
+" clip-path="url(#p8ab1293b59)" style="fill: none; stroke: #191919; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_1">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(177.80487 236.902897)">stage</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(177.80487 247.704655)">T = -2°</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(109.075889 166.733089) rotate(-322)">sample</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(57.411444 291.956361)">pre-tilt φ = 36°, fib_mill (s = -1)</text>
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(88.46828 303.358216)">α = s·φ + T = -38°</text>
+   </g>
+   <g id="patch_4">
+    <path d="M 132.750155 48.755697 
+Q 132.750155 102.145771 132.750155 152.852563 
+" style="fill: none; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+    <path d="M 134.750155 148.852563 
+L 132.750155 152.852563 
+L 130.750155 148.852563 
+z
+" style="fill: #f2a600; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #191919" x="136.742227" y="53.596275" transform="rotate(-0 136.742227 53.596275)">electron beam</text>
+   </g>
+   <g id="patch_5">
+    <path d="M 133.981175 159.954099 
+Q 152.719564 135.970055 170.356623 113.395648 
+" style="fill: none; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 166.317956 115.316368 
+L 170.356623 113.395648 
+L 169.469999 117.779014 
+z
+" style="fill: #191919; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #191919" x="177.297137" y="106.850438" transform="rotate(-0 177.297137 106.850438)">face normal</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="151.595679" y="109.396013" transform="rotate(-0 151.595679 109.396013)">α = -38°</text>
+   </g>
+   <g id="patch_6">
+    <path d="M 43.886026 92.101466 
+Q 85.171678 124.357352 124.342876 154.961246 
+" style="fill: none; stroke: #6a4ce2; stroke-width: 2.4; stroke-linecap: round"/>
+    <path d="M 122.422156 150.922579 
+L 124.342876 154.961246 
+L 119.95951 154.074622 
+z
+" style="fill: #6a4ce2; stroke: #6a4ce2; stroke-width: 2.4; stroke-linecap: round"/>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(39.8135 70.915602)">ion beam, 52° from</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(39.8135 81.817907)">the e-beam, ∥ top</text>
+   </g>
+   <g id="patch_7">
+    <path d="M 19.979135 256.341427 
+Q 30.455128 256.341427 39.589481 256.341427 
+" style="fill: none; stroke: #666666; stroke-width: 1.2; stroke-linecap: round"/>
+    <path d="M 36.389481 254.741427 
+L 39.589481 256.341427 
+L 36.389481 257.941427 
+z
+" style="fill: #666666; stroke: #666666; stroke-width: 1.2; stroke-linecap: round"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 17.978104 254.340396 
+Q 17.978104 243.864403 17.978104 234.73005 
+" style="fill: none; stroke: #666666; stroke-width: 1.2; stroke-linecap: round"/>
+    <path d="M 16.378104 237.93005 
+L 17.978104 234.73005 
+L 19.578104 237.93005 
+z
+" style="fill: #666666; stroke: #666666; stroke-width: 1.2; stroke-linecap: round"/>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #666666" x="45.423594" y="258.419552" transform="rotate(-0 45.423594 258.419552)">+Y</text>
+   </g>
+   <g id="text_9">
+    <text style="font-size: 8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="17.978104" y="227.897919" transform="rotate(-0 17.978104 227.897919)">+Z</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 10.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="132.750155" y="30.777503" transform="rotate(-0 132.750155 30.777503)">FIB slice: ion beam ∥ top surface</text>
+   </g>
+  </g>
+  <g id="axes_2">
+   <g id="patch_9">
+    <path d="M 372.137424 193.965312 
+L 432.018494 193.965312 
+L 443.67255 210.005744 
+L 404.479881 238.480885 
+z
+" clip-path="url(#pbb8173b923)" style="fill: #9c9c9c; opacity: 0.45; stroke: #666666; stroke-width: 0.8; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 372.137424 193.965312 
+L 432.018494 193.965312 
+L 432.018494 161.529732 
+L 372.137424 161.529732 
+z
+" clip-path="url(#pbb8173b923)" style="fill: #e8e8e8; stroke: #666666; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_4">
+    <path d="M 373.612878 260.907075 
+L 474.539552 187.579554 
+" clip-path="url(#pbb8173b923)" style="fill: none; stroke: #9c9c9c; stroke-width: 6"/>
+   </g>
+   <g id="line2d_5">
+    <path d="M 372.137424 161.529732 
+L 432.018494 161.529732 
+" clip-path="url(#pbb8173b923)" style="fill: none; stroke: #191919; stroke-width: 2.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(478.531624 197.813368)">stage</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(478.531624 208.615126)">T = 36°</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #666666" x="402.077959" y="180.205367" transform="rotate(-0 402.077959 180.205367)">sample</text>
+   </g>
+   <g id="text_13">
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(326.739248 291.956361)">pre-tilt φ = 36°, fib_mill (s = -1)</text>
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(362.531982 303.358216)">α = s·φ + T = 0°</text>
+   </g>
+   <g id="patch_11">
+    <path d="M 402.077959 48.755697 
+Q 402.077959 102.145771 402.077959 152.852563 
+" style="fill: none; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+    <path d="M 404.077959 148.852563 
+L 402.077959 152.852563 
+L 400.077959 148.852563 
+z
+" style="fill: #f2a600; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+   </g>
+   <g id="text_14">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #191919" x="406.07003" y="53.596275" transform="rotate(-0 406.07003 53.596275)">electron beam</text>
+   </g>
+   <g id="patch_12">
+    <path d="M 402.077959 159.530225 
+Q 402.077959 129.094037 402.077959 100.446703 
+" style="fill: none; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 400.077959 104.446703 
+L 402.077959 100.446703 
+L 404.077959 104.446703 
+z
+" style="fill: #191919; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="text_15">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(408.066066 108.615774)">face normal ∥ beam</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(408.066066 119.418235)">α = 0° (face-on)</text>
+   </g>
+   <g id="text_16">
+    <text style="font-size: 10.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="402.077959" y="30.777503" transform="rotate(-0 402.077959 30.777503)">SEM image: same R, face-on</text>
+   </g>
+  </g>
+  <g id="axes_3">
+   <g id="patch_13">
+    <path d="M 691.644972 200.758254 
+L 712.125504 144.488454 
+L 742.894687 190.105645 
+L 702.732125 217.195635 
+z
+" clip-path="url(#p5abb533ed8)" style="fill: #9c9c9c; opacity: 0.45; stroke: #666666; stroke-width: 0.8; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_14">
+    <path d="M 691.644972 200.758254 
+L 712.125504 144.488454 
+L 681.646029 133.394833 
+L 661.165497 189.664632 
+z
+" clip-path="url(#p5abb533ed8)" style="fill: #e8e8e8; stroke: #666666; stroke-linejoin: miter"/>
+   </g>
+   <g id="line2d_6">
+    <path d="M 671.101263 238.530921 
+L 774.525549 168.770359 
+" clip-path="url(#p5abb533ed8)" style="fill: none; stroke: #9c9c9c; stroke-width: 6"/>
+   </g>
+   <g id="line2d_7">
+    <path d="M 661.165497 189.664632 
+L 681.646029 133.394833 
+" clip-path="url(#p5abb533ed8)" style="fill: none; stroke: #191919; stroke-width: 2.2; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_8">
+    <path d="M 671.405763 121.609019 
+L 670.186644 121.627638 
+L 668.968662 121.683479 
+L 667.752953 121.776489 
+L 666.540652 121.906582 
+L 665.332889 122.073636 
+L 664.130791 122.277495 
+L 662.935479 122.517969 
+L 661.748068 122.794835 
+L 660.569666 123.107833 
+L 659.401373 123.456671 
+L 658.244277 123.841025 
+L 657.099459 124.260536 
+L 655.967985 124.714812 
+L 654.850913 125.203429 
+L 653.749283 125.725933 
+L 652.664123 126.281835 
+L 651.596446 126.870616 
+L 650.547247 127.491729 
+L 649.517506 128.144592 
+L 648.508182 128.828598 
+L 647.520218 129.543109 
+L 646.554534 130.287456 
+L 645.612033 131.060948 
+L 644.693592 131.862861 
+L 643.800068 132.692448 
+L 642.932296 133.548935 
+L 642.091084 134.431522 
+L 641.277218 135.339388 
+L 640.491456 136.271684 
+L 639.734531 137.227542 
+L 639.00715 138.206069 
+L 638.309991 139.206353 
+L 637.643705 140.22746 
+L 637.008912 141.268439 
+L 636.406205 142.328318 
+L 635.836147 143.406108 
+L 635.299268 144.500804 
+L 634.79607 145.611385 
+L 634.327023 146.736815 
+L 633.892563 147.876044 
+" clip-path="url(#p5abb533ed8)" style="fill: none; stroke: #191919; stroke-width: 1.2; stroke-linecap: square"/>
+   </g>
+   <g id="text_17">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(778.51762 179.004173)">stage</text>
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(778.51762 189.805931)">T = 34°</text>
+   </g>
+   <g id="text_18">
+    <text style="font-size: 8.5px; font-family: 'DejaVu Sans'; fill: #666666" transform="translate(683.670199 182.437372) rotate(-70)">sample</text>
+   </g>
+   <g id="text_19">
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(594.341466 291.956361)">pre-tilt φ = 36°, fsl_mill (s = +1)</text>
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(628.837599 303.358216)">α = s·φ + T = 70°</text>
+   </g>
+   <g id="patch_15">
+    <path d="M 671.405763 48.755697 
+Q 671.405763 102.145771 671.405763 152.852563 
+" style="fill: none; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+    <path d="M 673.405763 148.852563 
+L 671.405763 152.852563 
+L 669.405763 148.852563 
+z
+" style="fill: #f2a600; stroke: #f2a600; stroke-width: 2.4; stroke-linecap: round"/>
+   </g>
+   <g id="text_20">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #191919" x="675.397834" y="53.596275" transform="rotate(-0 675.397834 53.596275)">electron beam</text>
+   </g>
+   <g id="patch_16">
+    <path d="M 669.52684 160.845861 
+Q 640.926179 150.436071 614.006491 140.638106 
+" style="fill: none; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+    <path d="M 617.081221 143.885572 
+L 614.006491 140.638106 
+L 618.449302 140.126801 
+z
+" style="fill: #191919; stroke: #191919; stroke-width: 1.6; stroke-linecap: round"/>
+   </g>
+   <g id="text_21">
+    <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #191919" x="603.413088" y="139.120665" transform="rotate(-0 603.413088 139.120665)">face normal</text>
+   </g>
+   <g id="text_22">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="638.204271" y="116.710744" transform="rotate(-0 638.204271 116.710744)">α = 70°</text>
+   </g>
+   <g id="text_23">
+    <text style="font-size: 10.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="671.405763" y="30.777503" transform="rotate(-0 671.405763 30.777503)">EBSD map: R + 180°</text>
+   </g>
+  </g>
+  <g id="text_24">
+   <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="414" y="14.982281" transform="rotate(-0 414 14.982281)">Face angle α: the angle between the cut-face normal and the electron beam (FIB-only example, viewed from the front door)</text>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p8ab1293b59">
+   <rect x="12.988015" y="36.777503" width="239.524281" height="279.444994"/>
+  </clipPath>
+  <clipPath id="pbb8173b923">
+   <rect x="282.315819" y="36.777503" width="239.524281" height="279.444994"/>
+  </clipPath>
+  <clipPath id="p5abb533ed8">
+   <rect x="551.643622" y="36.777503" width="239.524281" height="279.444994"/>
+  </clipPath>
+ </defs>
+</svg>
