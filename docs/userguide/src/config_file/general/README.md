@@ -10,17 +10,17 @@
 
   - **X+**: sectioning along the positive x-axis    
   - **X-**: sectioning along the negative x-axis
-  - **Y+**: sectioning along the positive y-axis
+  - **Y+**: sectioning along the positive y-axis. **Not implemented**: validation rejects it, because its stage sign has no hardware check. Use **Y-**.
   - **Y-**: sectioning along the negative y-axis
   - **Z**: sectioning along the positive z-axis
 
   **Which axis to choose.** The axis sets two things: the stage move, and the direction the cut face recedes. The face direction sets the face angle, which [track_cut_face](../steps/general/index.html#track_cut_face) uses for the per-slice working distance and EDAX scan-box shift.
 
   - **Z**: the cut face is the pre-tilted surface and recedes along its normal. This covers laser sectioning, where the stage Z move (with its Y part for a pre-tilted sample) brings the face back to the same place. It also covers the static FIB geometry on a pre-tilted holder, where the ion beam runs parallel to the pre-tilted surface and planes it. The FIB-only minimum working example is this case: **pre_tilt_deg** 36, the FIB step at **t_deg** −2 (the ion beam, 52° from the electron beam, meets the surface normal at 90°), and the EBSD step at **t_deg** 34 after a 180° rotation (the face at 70° to the electron beam). Any **pre_tilt_deg** is allowed, and each step needs a **rotation_side** (see [Reference Frame Conventions](../../reference_frame/index.html#rotation-side)).
-  - **Y+** and **Y-**: a cross-section face perpendicular to an unpre-tilted top surface, receding along the stage +Y or -Y axis. Validation requires **pre_tilt_deg** of 0.0, because a pre-tilted Y cut would also need a Z move. Every implemented **stage_update_mode** is allowed: **every_slice** suits thick cuts, and **never** suits thin FIB cuts. The **rotation_side** does not change the face direction. It sets the sign of the stage Y move (see below).
-  - **X+** and **X-**: not implemented.
+  - **Y-**: a cross-section face perpendicular to an unpre-tilted top surface, receding along the stage -Y axis. Validation requires **pre_tilt_deg** of 0.0, because a pre-tilted Y cut would also need a Z move. Every implemented **stage_update_mode** is allowed: **every_slice** suits thick cuts, and **never** suits thin FIB cuts. The **rotation_side** does not change the face direction. It sets the sign of the stage Y move (see below).
+  - **Y+**, **X+**, and **X-**: not implemented. Validation rejects them with the message `sectioning_axis '<value>' is not implemented. Use 'Z' or 'Y-'.` **Y+** needs a hardware check of its stage sign first.
 
-  **Stage move for Y+ and Y-.** The stage moves only along Y, by the stage part $S_n$ of the advance (see **stage_update_mode** below). With $s = +1$ for **fsl_mill** and $s = -1$ for **fib_mill**, the stage Y move is $-s\,S_n$ for **Y-** and $+s\,S_n$ for **Y+**. The **Y-** signs come from the FIB-only minimum working example. The **Y+** signs are the mirror image and have no hardware check. With **never**, $S_n = 0$ and the stage does not move. **ebeam_normal** is not implemented for Y cuts.
+  **Stage move for Y-.** The stage moves only along Y, by the stage part $S_n$ of the advance (see **stage_update_mode** below). With $s = +1$ for **fsl_mill** and $s = -1$ for **fib_mill**, the stage Y move is $-s\,S_n$. The signs come from the FIB-only minimum working example. With **never**, $S_n = 0$ and the stage does not move. **ebeam_normal** is not implemented for Y cuts.
 
   Every version rejects the value **FIB_SS**. The error names the replacement: set **config_file_version: 1.3** and **stage_update_mode: never**.
 

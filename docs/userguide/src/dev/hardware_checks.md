@@ -26,7 +26,7 @@ Check 8 settles the sign of the stage Y move and needs a fiducial you can see on
 | 5 | Alignment: iterations, restore on failure (decision 35) | fiducial, reference image | 30 min |
 | 6 | FIB pattern placement under `never` (decisions 36, 39) | sample you can mill | 30 min |
 | 7 | EDAX scan-box frame (open question 2) | EBSD sample, EDAX software | 1 h |
-| 8 | Stage Y move direction for `Y-` and `Y+` (decision 43) | a sample, 3 slices | 15 min |
+| 8 | Stage Y move direction for `Y-` (decision 43) | a sample, 3 slices | 15 min |
 | 9 | WD rule against the minimum working example (decision 53) | the MWE images, no microscope | 15 min |
 | 10 | Cut-face tracking on a short run (decision 53) | FIB-only EBSD sample, EDAX software | 1 h |
 
@@ -80,7 +80,7 @@ Without an older log, use the formula in `stage.target_position`. For slice $n$ 
 
 This settles open questions 3 (the factor $k$) and 9 (does `sobel_bounded` match the minimum working example).
 
-The predicted slope is $\cos\alpha$, where $\alpha$ is the face angle (see the [design page](stage_update_design.md#cut-face-tracking-working-distance-and-scan-box)). For `Y-` or `Y+` (pre-tilt 0), $\cos\alpha = \lvert\sin T\rvert$. For `Z`, $\cos\alpha = \lvert\cos(s\varphi + T)\rvert$.
+The predicted slope is $\cos\alpha$, where $\alpha$ is the face angle (see the [design page](stage_update_design.md#cut-face-tracking-working-distance-and-scan-box)). For `Y-` (pre-tilt 0), $\cos\alpha = \lvert\sin T\rvert$. For `Z`, $\cos\alpha = \lvert\cos(s\varphi + T)\rvert$.
 Examples: 0.342 at $\alpha = 70°$; 1.000 face-on.
 Set `track_cut_face: false` on the step for this check, so autofocus starts from the configured WD each slice and measures the whole change.
 The `Y-` sign has a hardware check behind it. Neither magnitude has been measured, so run this check once with each axis if you use both.
@@ -92,7 +92,7 @@ Run it from the GUI and let it finish.
 Then compare the logged WD with the predicted slope:
 
 ```sh
-python -m pytribeam.check autofocus <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Y+|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill>
+python -m pytribeam.check autofocus <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill>
 ```
 
 Paste back the whole printout (6 lines).
@@ -155,7 +155,7 @@ This settles [open question 2](status.md). The derivation is on the [design page
 **7a, image-plane slope.** At the EBSD stage position, run a `never` config with `sectioning_axis: Y-` and `pre_tilt_deg: 0.0`, and an **image** step, alignment enabled with `use_beam_shift: false` (measure only), and a fiducial on the cut face. Set `max_slice_num: 20`, with `slice_thickness_um` as in your EBSD run. `Y-` requires `pre_tilt_deg: 0.0`, so use the EBSD stage tilt $T$ and no pre-tilt. A FIB step cuts the face between images, so include one.
 
 ```sh
-python -m pytribeam.check alignment <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Y+|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill> --thickness-um <t> --hfw-mm <hfw> --width-px <width>
+python -m pytribeam.check alignment <exp_dir>/<h5_log_name>.h5 --step <n> --name <step name> --axis-cut <Y-|Z> --pre-tilt-deg <pre_tilt_deg> --tilt-deg <step T> --side <fsl_mill|fib_mill> --thickness-um <t> --hfw-mm <hfw> --width-px <width>
 ```
 
 Paste back the printout. Expected at a face angle of 70° (`Z`, pre-tilt 36°, $T = 34°$, `fsl_mill`, as in the minimum working example): predicted 0.9397, so a measured magnitude near 0.94.
@@ -167,16 +167,16 @@ Use a second fiducial on the top surface. If it also moves, the stage drifts, an
 Read where EDAX draws the box. pytribeam assumes EDAX applies its own tilt correction: a 10 µm move of `y_start_um` moves the box 3.4 µm (10 × cos 70°) in the image. If it moves 10 µm instead, EDAX uses the image frame, and $\tan\alpha$ is too large by $1/\cos\alpha$ (2.92 at 70°).
 Paste back both readings and the image origin.
 
-## Check 8: stage Y move for `Y-` and `Y+`
+## Check 8: stage Y move for `Y-`
 
-This settles the direction of the stage Y move for a thick cut with `stage_update_mode: every_slice` (decision 43). The code adds $-s\,S_n$ to the stage Y for `Y-` and $+s\,S_n$ for `Y+`, with $s = +1$ for `fsl_mill` and $s = -1$ for `fib_mill`. The `Y-` sign comes from the minimum working example. The `Y+` sign is the mirror image and has never run.
+This settles the direction of the stage Y move for a thick cut with `stage_update_mode: every_slice` (decision 43). The code adds $-s\,S_n$ to the stage Y for `Y-`, with $s = +1$ for `fsl_mill` and $s = -1$ for `fib_mill`. The `Y-` sign comes from the minimum working example.
 
 Use a sample you can lose. Write a config with `sectioning_axis: Y-`, `pre_tilt_deg: 0.0`, `stage_update_mode: every_slice`, `slice_thickness_um: 10` or more, and `max_slice_num: 3`. Use an **image** step only, so nothing mills.
 Run it from the GUI, then dump the logged positions with the snippet from check 3.
 Expected: X, Z, R, and T stay at the initial values. Y changes by $10\,\text{µm}$ per slice, to lower Y for `fsl_mill` and to higher Y for `fib_mill`.
-Repeat once with `Y+`. The Y change must have the opposite sign.
+`Y+` is not implemented (validation rejects it), so it has no check. Its code stays in `advance.y_move_um` for the day a check is run.
 
-Paste back both printouts. If a sign differs from the expectation, do not run a long experiment. The sign lives in `advance.y_move_um`.
+Paste back the printouts for `fsl_mill` and `fib_mill`. If a sign differs from the expectation, do not run a long experiment. The sign lives in `advance.y_move_um`.
 
 ## Check 9: working distance in the minimum working example
 

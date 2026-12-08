@@ -189,7 +189,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--name", required=True, help="step name")
     parser.add_argument(
         "--axis-cut",
-        choices=["Z", "Y+", "Y-"],
+        choices=["Z", "Y-"],
         required=True,
         help="the general sectioning_axis of the run",
     )

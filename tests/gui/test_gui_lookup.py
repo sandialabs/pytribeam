@@ -271,7 +271,7 @@ class TestVersion13Keys:
     def test_general_menus(self):
         flat = get_lut("general", 1.3)
         flat.flatten()
-        assert flat["sectioning_axis"].widget_kwargs["options"] == ["Z", "Y+", "Y-"]
+        assert flat["sectioning_axis"].widget_kwargs["options"] == ["Z", "Y-"]
         assert "state" not in flat["sectioning_axis"].widget_kwargs
         # `interval` is rejected by validation, so the menu must not offer it.
         assert flat["stage_update_mode"].widget_kwargs["options"] == [

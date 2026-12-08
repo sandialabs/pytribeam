@@ -872,7 +872,7 @@ def general(
             slice_thickness_um=slice_thickness_um,
         )
         advance.mode_support_check(mode=stage_update_mode)
-        # Y+ and Y- need zero pre-tilt. Files at versions 1.0 to 1.2 keep the
+        # Y- needs zero pre-tilt, and Y+ is rejected as not implemented. Files at versions 1.0 to 1.2 keep the
         # old behavior: stage.target_position raises for any axis but Z.
         if sectioning_axis != tbt.SectioningAxis.Z:
             advance.cut_axis_check(

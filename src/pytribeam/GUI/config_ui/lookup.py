@@ -41,7 +41,6 @@ sectioning_axes = [
     a.value
     for a in (
         advance.SectioningAxis.Z,
-        advance.SectioningAxis.Y_POS,
         advance.SectioningAxis.Y_NEG,
     )
 ]
@@ -378,7 +377,7 @@ pre_tilt_deg = LUTField(
     ctk.Entry,
     {"dtype": float},
     "The glancing angle between the sample top surface and the stage plate, in degrees. "
-    "It sets the Y part of the Z move and the face angle. Use 0.0 for sectioning axis Y+ or Y-.",
+    "It sets the Y part of the Z move and the face angle. Use 0.0 for sectioning axis Y-.",
     float,
     tbt.Limit(min=1.0, max=max(VERSIONS)),
 )
@@ -388,7 +387,7 @@ sectioning_axis = LUTField(
     ctk.MenuButton,
     {"options": sectioning_axes, "dtype": str},
     "The direction the cut face recedes. Z: laser-style sectioning along the top-surface normal "
-    "(the stage Z move brings the face back). Y+ or Y-: sectioning along stage +Y or -Y, "
+    "(the stage Z move brings the face back). Y-: sectioning along stage -Y, "
     "which needs pre_tilt_deg 0.0.",
     str,
     tbt.Limit(min=1.0, max=max(VERSIONS)),

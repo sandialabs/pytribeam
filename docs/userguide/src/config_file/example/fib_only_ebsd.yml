@@ -185,7 +185,7 @@ steps:
       current_tol_na: 2.56
       hfw_mm: 0.3
       working_dist_mm: 4.56
-      dynamic_focus: false   # scan_box WD assumes no dynamic focus
+      dynamic_focus: false
       tilt_correction: false
     detector:
       type: TLD

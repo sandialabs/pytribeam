@@ -521,15 +521,21 @@ def test_cut_axis_check_z_accepts_any_pre_tilt(pre_tilt):
     assert _check("Z", pre_tilt) is adv.SectioningAxis.Z
 
 
-@pytest.mark.parametrize("value, axis", [("Y-", Y_NEG), ("Y+", Y_POS)])
-def test_cut_axis_check_y_accepts_zero_pre_tilt(value, axis):
-    assert _check(value) is axis
+def test_cut_axis_check_y_neg_accepts_zero_pre_tilt():
+    assert _check("Y-") is Y_NEG
 
 
-@pytest.mark.parametrize("value", ["Y-", "Y+"])
 @pytest.mark.parametrize("pre_tilt", [36.0, -6.0, 0.5])
-def test_cut_axis_check_y_rejects_pre_tilt(value, pre_tilt):
+def test_cut_axis_check_y_neg_rejects_pre_tilt(pre_tilt):
     with pytest.raises(ValueError, match="needs pre_tilt_deg 0.0"):
+        _check("Y-", pre_tilt=pre_tilt)
+
+
+@pytest.mark.parametrize("pre_tilt", [0.0, 36.0])
+@pytest.mark.parametrize("value", ["Y+", "X+", "X-"])
+def test_cut_axis_check_rejects_axes_that_are_not_implemented(value, pre_tilt):
+    # Y+ is the mirror image of Y-, and its stage sign has no hardware check.
+    with pytest.raises(ValueError, match="is not implemented. Use 'Z' or 'Y-'"):
         _check(value, pre_tilt=pre_tilt)
 
 

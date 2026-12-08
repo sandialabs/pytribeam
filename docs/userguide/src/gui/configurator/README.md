@@ -68,7 +68,7 @@ The step editor contains several different types of inputs, including:
 
 The configurator shows these entries when the **Version** menu is set to `1.3`. Each one is explained on the page named in brackets. The configurator shows every entry and does not check combinations. The **Validate** menu reports a wrong combination.
 
-- **General: Sectioning Axis** (`Z`, `Y+`, `Y-`) and **Stage Update Mode** (`every_slice`, `never`) [[General Experiment Settings](../../config_file/general/index.html)]. The `interval` mode is not offered, because validation rejects it.
+- **General: Sectioning Axis** (`Z`, `Y-`) and **Stage Update Mode** (`every_slice`, `never`) [[General Experiment Settings](../../config_file/general/index.html)]. The `interval` mode is not offered, because validation rejects it.
 - **Step general: Track Cut Face** for image, EBSD, and EDS steps [[track_cut_face](../../config_file/steps/general/index.html#track_cut_face)]. It starts checked, which is the default for an electron-beam step. Uncheck it on a step that images with the ion beam, because only an electron-beam step accepts `true`.
 - **Step general: Alignment** for image, FIB, EBSD, and EDS steps [[alignment](../../config_file/steps/general/index.html#alignment)]. **Reference Image**, **Reference Patch**, and **Debug Folder** open a file browser. **Use Pattern Shift** and **Max Residual for Pattern Shift** appear on FIB steps only.
 - **Step general: Autofocus** for image, EBSD, and EDS steps [[autofocus](../../config_file/steps/general/index.html#autofocus)]. **Method** starts at `sobel_bounded`, the only method, and is required when **Enabled** is checked. Number and menu entries left empty take the method's default.

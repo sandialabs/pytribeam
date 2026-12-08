@@ -104,7 +104,7 @@ The face direction $\hat a$ follows the general `sectioning_axis`. The user set 
 | `sectioning_axis` | Pre-tilt | $\hat a$ in the chamber frame | $\lvert a_Z\rvert = \lvert\hat a\cdot\hat b\rvert$ | In-image component $\lvert a_Y\rvert$ |
 |---|---|---|---|---|
 | `Z` | any, with `rotation_side` | $(0, -\sin\alpha, \cos\alpha)$, the top-surface normal | $\lvert\cos\alpha\rvert$ | $\lvert\sin\alpha\rvert$ |
-| `Y+`, `Y-` | 0 | $\pm(0, \cos T, \sin T)$, stage $\pm Y$ | $\lvert\sin T\rvert$ | $\lvert\cos T\rvert$ |
+| `Y-` (`Y+` rejected, not implemented) | 0 | $-(0, \cos T, \sin T)$, stage $-Y$ | $\lvert\sin T\rvert$ | $\lvert\cos T\rvert$ |
 | `X+`, `X-` | not implemented | | | |
 
 Here $\alpha = s\varphi + T$, and $\hat b = (0, 0, -1)$ is the electron beam. For `Z`, $\hat a$ is the direction of the verified +Z stage move, which is why $\alpha$ carries $s\varphi$. For `Y±` the stage Y axis tilts with T, so it points along $(0, \cos T, \sin T)$ in the chamber frame.

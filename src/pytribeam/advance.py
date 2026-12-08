@@ -312,11 +312,13 @@ def _thickness_check(*, slice_thickness_um: float) -> None:
 class SectioningAxis(Enum):
     """The sectioning direction. The one definition; `types` re-exports it.
 
-    The slice loop supports ``Z`` and the two Y directions. ``Z`` is laser-style
+    The slice loop supports ``Z`` and ``Y-``. ``Z`` is laser-style
     sectioning: the stage Z move (with its Y part for a pre-tilted sample)
     brings the cut face back, so the face recedes along the top-surface normal.
-    ``Y_POS`` and ``Y_NEG`` are zero-pre-tilt sectioning: the face recedes along
-    stage +Y or -Y. ``X_POS`` and ``X_NEG`` are parsed and rejected as not
+    ``Y_NEG`` is zero-pre-tilt sectioning: the face recedes along stage -Y.
+    ``Y_POS`` keeps its geometry and stage-move code, but validation rejects it
+    as not implemented, because its stage sign has no hardware check (user,
+    2026-12-08). ``X_POS`` and ``X_NEG`` are parsed and rejected as not
     implemented. ``FIB_SS`` is a retired name that every version rejects.
     """
 
@@ -338,27 +340,27 @@ def cut_axis_check(
     Returns the :class:`SectioningAxis`. The rules (user, 2026-12-04):
 
     - ``Z`` supports any pre-tilt. It is the verified laser path.
-    - ``Y+`` and ``Y-`` need zero pre-tilt. A pre-tilted Y cut would also need a
-      Z move, which is not wanted for thin slices. Every ``stage_update_mode``
-      is allowed; the stage part of the advance moves Y (:func:`y_move_um`).
-    - ``X+`` and ``X-`` are not implemented.
+    - ``Y-`` needs zero pre-tilt. A pre-tilted Y cut would also need a Z move,
+      which is not wanted for thin slices. Every ``stage_update_mode`` is
+      allowed; the stage part of the advance moves Y (:func:`y_move_um`).
+    - ``Y+``, ``X+`` and ``X-`` are not implemented. ``Y+`` is the mirror image
+      of ``Y-``, and its stage sign has no hardware check (user, 2026-12-08).
 
     Every rule raises ``ValueError`` here, at validation, so no run starts with
     an unsupported combination.
     """
 
-    if axis_value in ("X+", "X-"):
+    if axis_value in ("X+", "X-", "Y+"):
         raise ValueError(
-            f"sectioning_axis '{axis_value}' is not implemented. Use 'Z', 'Y+', "
-            "or 'Y-'."
+            f"sectioning_axis '{axis_value}' is not implemented. Use 'Z' or 'Y-'."
         )
     try:
         axis = SectioningAxis(axis_value)
     except ValueError:
         axis = None
-    if axis not in (SectioningAxis.Z, SectioningAxis.Y_POS, SectioningAxis.Y_NEG):
+    if axis not in (SectioningAxis.Z, SectioningAxis.Y_NEG):
         raise ValueError(
-            f"Unsupported sectioning_axis {axis_value!r}. Use 'Z', 'Y+', or 'Y-'."
+            f"Unsupported sectioning_axis {axis_value!r}. Use 'Z' or 'Y-'."
         )
     if axis is not SectioningAxis.Z and pre_tilt_deg != 0.0:
         raise ValueError(

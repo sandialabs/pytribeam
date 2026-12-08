@@ -213,7 +213,7 @@ A tracked scan box with $\alpha < 0$ is rejected too. The face then tilts the ot
 $\alpha$ follows the general **sectioning_axis**. $T$ is the step's **t_deg**. The [Reference Frame Conventions](../../../reference_frame/index.html#face-angle) page draws $\alpha$ for the three steps of the FIB-only example.
 
 - **Z**: the face is the pre-tilted surface, receding along its normal. $\alpha = s\,\varphi + T$, with **pre_tilt_deg** $\varphi$ and $s = +1$ for **fsl_mill**, $-1$ for **fib_mill**. This covers laser sectioning, and the static FIB geometry where the ion beam runs parallel to the pre-tilted surface.
-- **Y+** or **Y-**: the face recedes along stage $Y$, with **pre_tilt_deg** 0. $\alpha = 90° - T$. The rotation side does not enter.
+- **Y-**: the face recedes along stage $-Y$, with **pre_tilt_deg** 0. $\alpha = 90° - T$. The rotation side does not enter.
 
 | Example | axis | $\varphi$ | $T$ | side | $\alpha$ | WD per µm of advance | Box per µm of advance |
 |---|---|---|---|---|---|---|---|

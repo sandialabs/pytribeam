@@ -1236,7 +1236,7 @@ class TestConfigVersion13:
 
     @pytest.mark.simulated
     @pytest.mark.parametrize("mode", ["every_slice", "never"])
-    def test_y_axis_is_accepted_with_zero_pre_tilt_in_every_mode(
+    def test_y_neg_axis_is_accepted_with_zero_pre_tilt_in_every_mode(
         self, config_factory, mode
     ):
         _, _, gs = _v13_load(
@@ -1244,14 +1244,23 @@ class TestConfigVersion13:
             "general_config.yml",
             {
                 "general": {
-                    "sectioning_axis": "Y+",
+                    "sectioning_axis": "Y-",
                     "pre_tilt_deg": 0.0,
                     "stage_update_mode": mode,
                 }
             },
         )
-        assert gs.sectioning_axis == tbt.SectioningAxis.Y_POS
+        assert gs.sectioning_axis == tbt.SectioningAxis.Y_NEG
         assert gs.stage_update_mode.value == mode
+
+    @pytest.mark.simulated
+    def test_y_pos_axis_is_not_implemented(self, config_factory):
+        with pytest.raises(ValueError, match="'Y\\+' is not implemented"):
+            _v13_load(
+                config_factory,
+                "general_config.yml",
+                {"general": {"sectioning_axis": "Y+", "pre_tilt_deg": 0.0}},
+            )
 
     @pytest.mark.simulated
     def test_image_alignment_uses_physical_beam_shift_limit(
