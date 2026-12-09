@@ -149,13 +149,11 @@ import time
 import warnings
 
 # 3rd party module
-
 # Local scripts
 import pytribeam.constants as cs
-from pytribeam.constants import Constants
 import pytribeam.image as img
-
 import pytribeam.types as tbt
+from pytribeam.constants import Constants
 from pytribeam.laser import tfs_laser as external
 
 
@@ -503,7 +501,9 @@ def retract_all_devices(
     initial_view = tbt.ViewQuad(microscope.imaging.get_active_view())
     device_access(microscope)
 
-    for detector in microscope.detector.type.available_values:
+    for detector in img.get_available_detector_types(
+        microscope=microscope, device=tbt.Device.ELECTRON_BEAM
+    ):  # all insertable devices are assumed acessible by e-beam imaging
         detector = tbt.DetectorType(detector)  # overwrite
         state = detector_state(
             microscope=microscope,
