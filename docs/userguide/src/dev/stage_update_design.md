@@ -279,7 +279,6 @@ steps:
         use_beam_shift: true
         use_pattern_shift: true
         save_debug_images: true
-        debug_dir: null
     mill:
       pattern:
         advance: {axis: y, sign: 1}

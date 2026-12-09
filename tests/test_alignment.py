@@ -80,7 +80,7 @@ def test_enabled_fib_defaults(refs):
         use_beam_shift=True,
         use_pattern_shift=True,
         save_debug_images=True,
-        debug_dir=Path("/exp") / "debug" / "alignment" / "fib_slice",
+        debug_dir=Path("/exp") / "fib_slice_alignment",
         save_debug_heatmap=True,
     )
 
@@ -108,7 +108,6 @@ def test_explicit_values(refs, tmp_path):
             use_pattern_shift=False,
             save_debug_images=False,
             save_debug_heatmap=True,
-            debug_dir=str(tmp_path / "dbg"),
         )
     )
     assert got.save_debug_heatmap is True
@@ -122,8 +121,13 @@ def test_explicit_values(refs, tmp_path):
         False,
         False,
     )
-    # the YAML value is the parent; alignment adds its own named folder
-    assert got.debug_dir == tmp_path / "dbg" / "alignment" / "fib_slice"
+    # no YAML key: the folder is fixed, like autofocus
+    assert got.debug_dir == Path("/exp") / "fib_slice_alignment"
+
+
+def test_debug_dir_key_is_removed(refs, tmp_path):
+    with pytest.raises(ValueError, match="unknown keys.*debug_dir"):
+        _parse(_enabled(refs, debug_dir=str(tmp_path)))
 
 
 def test_heatmap_follows_save_debug_images_unless_set(refs):
@@ -170,7 +174,6 @@ def test_reference_file_must_exist(refs, tmp_path):
         ("use_beam_shift", "yes", "true or false"),
         ("save_debug_images", 1, "true or false"),
         ("save_debug_heatmap", "yes", "true or false"),
-        ("debug_dir", 5, "path string"),
     ],
 )
 def test_bad_values(refs, key, value, match):

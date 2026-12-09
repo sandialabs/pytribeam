@@ -56,8 +56,7 @@ used in the project.
 __all__ = [
     "AlignmentStatus",
     "AlignmentResult",
-    "DEBUG_PARENT_DIRNAME",
-    "DEBUG_ALIGNMENT_DIRNAME",
+    "DEBUG_DIR_SUFFIX",
     "DEBUG_MATCH_BOX_DIRNAME",
     "DEBUG_HEATMAP_DIRNAME",
     "pixel_size_compute",
@@ -1087,10 +1086,9 @@ class AlignmentSettings(NamedTuple):
     save_debug_heatmap: bool = True
 
 
-# Debug layout: ``<parent>/alignment/<step name>/{match_box,heatmap}``. The parent
-# is ``step_general.alignment.debug_dir``, or ``<exp_dir>/debug`` when unset.
-DEBUG_PARENT_DIRNAME = "debug"
-DEBUG_ALIGNMENT_DIRNAME = "alignment"
+# Debug layout: ``<exp_dir>/<step name>_alignment/{match_box,heatmap}``. The
+# folder is fixed, like the autofocus ``<step name>_autofocus`` folder.
+DEBUG_DIR_SUFFIX = "_alignment"
 DEBUG_MATCH_BOX_DIRNAME = "match_box"
 DEBUG_HEATMAP_DIRNAME = "heatmap"
 
@@ -1107,7 +1105,6 @@ _ALIGNMENT_KEYS = (
     "use_pattern_shift",
     "save_debug_images",
     "save_debug_heatmap",
-    "debug_dir",
 )
 
 
@@ -1218,17 +1215,8 @@ def settings_parse(
         save_debug_heatmap = save_debug_images
     _bool_check(value=save_debug_heatmap, name=f"{where}.save_debug_heatmap")
 
-    # `debug_dir` in the YAML is the parent of all debug output. Alignment
-    # writes to its own named folder inside it, one per step.
-    debug_parent = settings.get("debug_dir")
-    if debug_parent is None:
-        debug_parent = Path(exp_dir) / DEBUG_PARENT_DIRNAME
-    if isinstance(debug_parent, (str, Path)):
-        debug_dir = Path(debug_parent) / DEBUG_ALIGNMENT_DIRNAME / step_name
-    else:
-        raise ValueError(
-            f"{where}.debug_dir must be a path string, but {debug_parent!r} was provided."
-        )
+    # No YAML key: the folder is fixed, one per step, like autofocus.
+    debug_dir = Path(exp_dir) / f"{step_name}{DEBUG_DIR_SUFFIX}"
 
     return AlignmentSettings(
         enabled=True,

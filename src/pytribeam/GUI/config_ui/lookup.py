@@ -1695,21 +1695,8 @@ alignment_lut.add_entry(
     _checkbox(
         "Save Score Maps",
         True,
-        "Save the cross-correlation score map of each match as a PNG in <parent>/alignment/<step name>/heatmap. "
+        "Save the cross-correlation score map of each match as a PNG in <exp_dir>/<step name>_alignment/heatmap. "
         "On by default. Uncheck it for a long run: each map costs a second template-match pass.",
-    ),
-)
-alignment_lut.add_entry(
-    "debug_dir",
-    LUTField(
-        "Debug Folder",
-        "",
-        ctk.PathEntry,
-        {"dtype": str, "directory": True},
-        "The parent folder for debug output. Alignment writes to <parent>/alignment/<step name>/ "
-        "(subfolders match_box and heatmap), so you do not name it. Empty: <exp_dir>/debug.",
-        str,
-        _V13,
     ),
 )
 
