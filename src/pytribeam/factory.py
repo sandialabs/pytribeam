@@ -2939,6 +2939,11 @@ def validate_fib_pattern_settings(
         try:
             geometry = pattern.geometry
             microscope.patterning.set_default_application_file(pattern.application)
+        except:
+            raise ValueError(
+                f'Invalid application file of "{pattern.application}" for Rectangle pattern type. Please select or create an appropriate application file.'
+            )
+        try:
             microscope.patterning.create_rectangle(
                 center_x=geometry.center_um.x * Conversions.UM_TO_M,
                 center_y=geometry.center_um.y * Conversions.UM_TO_M,
@@ -2948,10 +2953,9 @@ def validate_fib_pattern_settings(
             )
             microscope.patterning.clear_patterns()
         except:
-            raise ValueError(
-                f'Invalid application file of "{pattern.application}" for Rectangle pattern type. Please select or create an appropriate application file.'
+            raise RuntimeError(
+                f'Failed to validate the rectangle pattern. Reduce the magnification to ensure the pattern fits in the field of view.'
             )
-
         return pattern
     elif pattern_type == tbt.FIBPatternType.REGULAR_CROSS_SECTION:
         validate_fib_box_settings(
@@ -2983,6 +2987,11 @@ def validate_fib_pattern_settings(
         try:
             geometry = pattern.geometry
             microscope.patterning.set_default_application_file(pattern.application)
+        except:
+            raise ValueError(
+                f'Invalid application file of "{pattern.application}" for Regular Cross Section pattern type. Please select or create an appropriate application file.'
+            )
+        try:
             microscope.patterning.create_regular_cross_section(
                 center_x=geometry.center_um.x * Conversions.UM_TO_M,
                 center_y=geometry.center_um.y * Conversions.UM_TO_M,
@@ -2992,8 +3001,8 @@ def validate_fib_pattern_settings(
             )
             microscope.patterning.clear_patterns()
         except:
-            raise ValueError(
-                f'Invalid application file of "{pattern.application}" for Regular Cross Section pattern type. Please select or create an appropriate application file.'
+            raise RuntimeError(
+                f'Failed to validate the regular cross section pattern. Reduce the magnification to ensure the pattern fits in the field of view.'
             )
         return pattern
     elif pattern_type == tbt.FIBPatternType.CLEANING_CROSS_SECTION:
@@ -3026,6 +3035,11 @@ def validate_fib_pattern_settings(
         try:
             geometry = pattern.geometry
             microscope.patterning.set_default_application_file(pattern.application)
+        except:
+            raise ValueError(
+                f'Invalid application file of "{pattern.application}" for Cleaning Cross Section pattern type. Please select or create an appropriate application file.'
+            )
+        try:
             microscope.patterning.create_cleaning_cross_section(
                 center_x=geometry.center_um.x * Conversions.UM_TO_M,
                 center_y=geometry.center_um.y * Conversions.UM_TO_M,
@@ -3035,8 +3049,8 @@ def validate_fib_pattern_settings(
             )
             microscope.patterning.clear_patterns()
         except:
-            raise ValueError(
-                f'Invalid application file of "{pattern.application}" for Cleaning Cross Section pattern type. Please select or create an appropriate application file.'
+            raise RuntimeError(
+                f'Failed to validate the cleaning cross section pattern. Reduce the magnification to ensure the pattern fits in the field of view.'
             )
         return pattern
     elif pattern_type == tbt.FIBPatternType.SELECTED_AREA:
@@ -3060,13 +3074,6 @@ def validate_fib_pattern_settings(
         # make sure application file is valid for this pattern type:
         try:
             microscope.patterning.set_default_application_file(pattern.application)
-            microscope.patterning.create_rectangle(
-                center_x=0.0,
-                center_y=0.0,
-                width=10.0e-6,
-                height=10.0e-6,
-                depth=1.0e-6,
-            )
             microscope.patterning.clear_patterns()
         except:
             raise ValueError(
