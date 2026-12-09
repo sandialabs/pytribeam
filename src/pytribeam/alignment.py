@@ -1138,6 +1138,10 @@ def settings_parse(
         value=settings.get("reference_patch_path"),
         name=f"{where}.reference_patch_path",
     )
+    if reference_image_path.suffix not in [".tiff", ".tif"]:
+        raise ValueError("The reference image must be a .tif/.tiff file.")
+    if reference_patch_path.suffix not in [".tiff", ".tif"]:
+        raise ValueError("The reference image must be a .tif/.tiff file.")
 
     match_threshold = _number_check(
         value=get("match_threshold"),
