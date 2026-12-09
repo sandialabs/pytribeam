@@ -3515,12 +3515,7 @@ def validate_fib_selected_area_settings(
 # Version-1.3-only keys. Files at earlier versions that contain them fail with a
 # message naming the version, instead of having the keys silently ignored.
 _V13_GENERAL_KEYS = ("stage_update_mode", "stage_update_interval_um")
-_V13_STEP_GENERAL_KEYS = (
-    "alignment",
-    "autofocus",
-    "track_cut_face",
-    "edax_box_sign",
-)
+_V13_STEP_GENERAL_KEYS = ("alignment", "autofocus", "track_cut_face")
 _HOOK_STEP_TYPES = (
     tbt.StepType.IMAGE,
     tbt.StepType.FIB,
@@ -3698,7 +3693,6 @@ def cut_face_settings(
     step_type: tbt.StepType,
     operation_settings,
     stage_settings: tbt.StageSettings,
-    box_sign=None,
 ) -> advance.CutFaceSettings:
     """Decide whether a step follows the receding cut face, and fill its factors.
 
@@ -3707,7 +3701,7 @@ def cut_face_settings(
     beam, and false otherwise. True on any other step is an error.
 
     A tracked step gets `cos(alpha)` for the WD and, on an EBSD step with
-    EBSD_OEM 'EDAX' and a scan box, `-tan(alpha)` for the EDAX box. The
+    EBSD_OEM 'EDAX' and a scan box, `+tan(alpha)` for the EDAX box. The
     geometry checks apply only when the stage does not take up the whole
     advance (`never`, `interval`): with `every_slice` the correction is zero,
     so files that run today keep running.
@@ -3715,7 +3709,6 @@ def cut_face_settings(
 
     where = f"In step '{step_name}', step_general.track_cut_face"
     requested = advance.track_cut_face_parse(value=value, step_name=step_name)
-    box_sign = advance.box_sign_parse(value=box_sign, step_name=step_name)
     image_settings = operation_image_settings(operation_settings)
     eligible = (
         step_type in _CUT_FACE_STEP_TYPES
@@ -3779,7 +3772,7 @@ def cut_face_settings(
                 f"angle {angle:.4g} deg), so the EDAX scan-box shift is "
                 "unbounded. Set track_cut_face: false for this step."
             )
-        box = box_sign * geometry.box_y_per_advance
+        box = geometry.box_y_per_advance
     return advance.CutFaceSettings(
         enabled=True,
         face_angle_deg=angle,
@@ -3949,7 +3942,6 @@ def step(
 
     parsed_cut_face_settings = cut_face_settings(
         value=step_general_db.get("track_cut_face"),
-        box_sign=step_general_db.get("edax_box_sign"),
         general_settings=general_settings,
         step_name=step_name,
         step_type=step_type,

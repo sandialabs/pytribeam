@@ -6,7 +6,7 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-06T15:46:25.199111</dc:date>
+    <dc:date>2026-12-08T20:23:58.390188</dc:date>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -35,7 +35,7 @@ L 402.185246 95.922029
 L 519.224406 138.5208 
 L 429.766988 384.303036 
 z
-" clip-path="url(#p2560c1460d)" style="fill: #e8e8e8"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: #e8e8e8"/>
    </g>
    <g id="patch_3">
     <path d="M 254.208248 320.40488 
@@ -43,37 +43,37 @@ L 343.665666 74.622644
 L 402.185246 95.922029 
 L 312.727828 341.704265 
 z
-" clip-path="url(#p2560c1460d)" style="fill: url(#h9f9a990a4f)"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: url(#h3d24475eb2)"/>
    </g>
    <g id="line2d_1">
     <path d="M 254.208248 320.40488 
 L 343.665666 74.622644 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #191919; stroke-width: 1.4"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke-dasharray: 5.18,2.24; stroke-dashoffset: 0; stroke: #191919; stroke-width: 1.4"/>
    </g>
    <g id="line2d_2">
     <path d="M 312.727828 341.704265 
 L 402.185246 95.922029 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke: #191919; stroke-width: 2.2; stroke-linecap: square"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke: #191919; stroke-width: 2.2; stroke-linecap: square"/>
    </g>
    <g id="line2d_3">
     <path d="M 112.111248 197.513762 
 L 435.942476 197.513762 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke-dasharray: 4,3; stroke-dashoffset: 0; stroke: #666666"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke-dasharray: 4,3; stroke-dashoffset: 0; stroke: #666666"/>
    </g>
    <g id="line2d_4">
     <path d="M 112.111248 218.813147 
 L 435.942476 218.813147 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke-dasharray: 4,3; stroke-dashoffset: 0; stroke: #666666"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke-dasharray: 4,3; stroke-dashoffset: 0; stroke: #666666"/>
    </g>
    <g id="line2d_5">
     <path d="M 298.936957 197.513762 
 L 298.936957 218.813147 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke: #257de0; stroke-width: 3.2"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke: #257de0; stroke-width: 3.2"/>
    </g>
    <g id="line2d_6">
     <path d="M 298.936957 218.813147 
 L 357.456537 218.813147 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke-dasharray: 9.6,4.8; stroke-dashoffset: 0; stroke: #008a17; stroke-width: 3.2"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke-dasharray: 9.6,4.8; stroke-dashoffset: 0; stroke: #008a17; stroke-width: 3.2"/>
    </g>
    <g id="line2d_7">
     <path d="M 298.936957 228.65138 
@@ -117,7 +117,7 @@ L 327.099535 210.796096
 L 327.492023 209.929858 
 L 327.857874 209.052038 
 L 328.196747 208.163454 
-" clip-path="url(#p2560c1460d)" style="fill: none; stroke: #191919; stroke-width: 1.2; stroke-linecap: square"/>
+" clip-path="url(#p8b212ad3ee)" style="fill: none; stroke: #191919; stroke-width: 1.2; stroke-linecap: square"/>
    </g>
    <g id="text_1">
     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #191919" x="249.226229" y="322.873024" transform="rotate(-0 249.226229 322.873024)">face, slice n</text>
@@ -247,7 +247,7 @@ z
     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(457.738809 229.540108)">shift in the image</text>
     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(457.738809 240.942706)">  t·sin α = 94.0 nm</text>
     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(457.738809 252.345303)">EDAX box y_start</text>
-    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(457.738809 263.747159)">  − t·tan α = −274.7 nm</text>
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #191919" transform="translate(457.738809 263.747159)">  + t·tan α = +274.7 nm</text>
    </g>
    <g id="text_13">
     <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #191919" x="298.936957" y="42.053195" transform="rotate(-0 298.936957 42.053195)">Fixed stage, thin slices: follow one point of the material per slice</text>
@@ -255,12 +255,12 @@ z
   </g>
  </g>
  <defs>
-  <clipPath id="p2560c1460d">
+  <clipPath id="p8b212ad3ee">
    <rect x="12.47087" y="48.053195" width="572.932174" height="292.693611"/>
   </clipPath>
  </defs>
  <defs>
-  <pattern id="h9f9a990a4f" patternUnits="userSpaceOnUse" x="0" y="0" width="72" height="72">
+  <pattern id="h3d24475eb2" patternUnits="userSpaceOnUse" x="0" y="0" width="72" height="72">
    <rect x="0" y="0" width="73" height="73" fill="#ffffff"/>
    <path d="M -36 36 
 L 36 -36 

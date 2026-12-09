@@ -1531,24 +1531,14 @@ class TestCutFaceGeometry:
 
     @pytest.mark.simulated
     def test_mwe_ebsd_step_matches_the_email_numbers(self):
-        # alpha = 36 + 34 = 70 deg: WD cos 70 = 0.34202, box -tan 70 = -2.74748.
+        # alpha = 36 + 34 = 70 deg: WD cos 70 = 0.34202, box +tan 70 = +2.74748.
         got = _mwe_cut_face()
         assert got.enabled is True
         assert got.face_angle_deg == pytest.approx(70.0, abs=1e-9)
         assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
-        assert got.box_y_per_advance == pytest.approx(-2.7474774195, abs=1e-9)
+        assert got.box_y_per_advance == pytest.approx(2.7474774195, abs=1e-9)
 
     @pytest.mark.simulated
-    def test_box_sign_minus_one_flips_the_box_shift(self):
-        # Temporary hardware toggle: -1 moves the box toward +y.
-        got = _mwe_cut_face(box_sign=-1)
-        assert got.box_y_per_advance == pytest.approx(2.7474774195, abs=1e-9)
-        assert got.wd_per_advance == _mwe_cut_face().wd_per_advance
-
-    def test_bad_box_sign_is_rejected(self):
-        with pytest.raises(ValueError, match="edax_box_sign must be 1 or -1"):
-            _mwe_cut_face(box_sign=2)
-
     def test_oxford_tracks_the_wd_without_a_box(self):
         got = _mwe_cut_face(general_settings=_mwe_general(tbt.ExternalDeviceOEM.OXFORD))
         assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)

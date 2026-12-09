@@ -918,7 +918,7 @@ def cut_face_apply(
     """Return the step with this slice's predicted cut-face WD and EDAX box.
 
     The beam-side advance $B_n$ (`advance.split`) sets both: the WD grows by
-    $B_n \cos\alpha$ and the EDAX `y_start_um` changes by $-B_n \tan\alpha$
+    $B_n \cos\alpha$ and the EDAX `y_start_um` changes by $+B_n \tan\alpha$
     (`advance.cut_face_track`). With `every_slice`, $B_n = 0$ and both stay at
     their configured values. The configured step is not changed; the caller
     uses the returned copy. An untracked step comes back unchanged.

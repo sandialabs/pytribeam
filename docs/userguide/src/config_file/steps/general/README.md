@@ -179,14 +179,12 @@ pytribeam does this in one of two ways, set by **stage_update_mode** in [General
 The two are the same correction. In the YAML, the only setting is whether a step takes part.
 
 ![Working distance and scan box over slices for both modes](stage_update_modes.svg)
-*Change from the configured values over 200 slices of 0.1 µm. With **every_slice** the stage takes up the advance, so both stay at 0. With **never** the working distance grows $(n-1)\,t\cos\alpha$ and the EDAX box moves $-(n-1)\,t\tan\alpha$. At $\alpha = 0°$ the box does not move.*
+*Change from the configured values over 200 slices of 0.1 µm. With **every_slice** the stage takes up the advance, so both stay at 0. With **never** the working distance grows $(n-1)\,t\cos\alpha$ and the EDAX box moves $+(n-1)\,t\tan\alpha$. At $\alpha = 0°$ the box does not move.*
 
 - **track_cut_face** (*bool*): Whether this step follows the receding cut face. Version `1.3` only.
   Default `true` for **image**, **ebsd**, and **eds** steps that image with the electron beam. Set `false` for a step that images something other than the cut face, such as a fiducial on the top surface. Such a step keeps **working_dist_mm** and its scan box on every slice.
   Other steps (ion-beam images, **fib**, **laser**, **custom**) do not track the face. On those steps the key must be omitted or `false`.
   With **every_slice**, the key changes nothing, because the correction is zero.
-- **edax_box_sign** (*int*): **Temporary hardware toggle**, on **ebsd** steps only. Version `1.3` only. Allowed values `1` (default) and `-1`.
-  It multiplies the EDAX scan-box shift. `1` gives $y_\text{start} = \text{y\_start\_um} - B_n\tan\alpha$ (toward $-y$). `-1` gives $+B_n\tan\alpha$ (toward $+y$). It does not change the working-distance change. Hardware testing on 2026-12-08 suggested the derived direction is flipped, so set `-1` and report whether the box then follows the material. Once hardware confirms a direction, the derivation changes and this key goes away.
 
 ### Working distance and scan box
 
@@ -198,7 +196,7 @@ Each slice a point on the face moves $B_n$ along the face normal: $B_n\cos\alpha
 *One slice at the EBSD step of the FIB-only example. The red vector follows one point of the material from face $n$ to face $n+1$, a distance $t$ along the face normal. Its part along the beam (blue) is the working-distance change. Its part across the image (green) is the scan-box shift before the EDAX tilt correction.*
 
 - Working distance: $\text{WD}_n = \text{working\_dist\_mm} + B_n\cos\alpha$. It grows as the face moves away from the beam.
-- EDAX scan box, on **ebsd** steps with **EBSD_OEM: EDAX** and an `edax_settings.scan_box`: $y_\text{start} = \text{y\_start\_um} - B_n\tan\alpha$. Without the shift the box drifts down the face. A shift toward $-y$ (up in EDAX) moves it back onto the same material. EDAX places the box in its tilt-corrected sample frame, so the shift is the image shift $B_n\sin\alpha$ divided by $\cos\alpha$. The shift along $x$ is zero.
+- EDAX scan box, on **ebsd** steps with **EBSD_OEM: EDAX** and an `edax_settings.scan_box`: $y_\text{start} = \text{y\_start\_um} + B_n\tan\alpha$. The shift is toward $+y$, which is down in EDAX ($-y$ is up). Hardware-confirmed on 2026-12-08 (user) for the **Z** geometry of the FIB-only example. It is not checked for **Y-**. EDAX places the box in its tilt-corrected sample frame, so the shift is the image shift $B_n\sin\alpha$ divided by $\cos\alpha$. The shift along $x$ is zero.
 
 The formulas use the configured angles and **slice_thickness_um** only. Nothing in them is fitted to measured runs.
 Dynamic focus does not enter. The working distance always refers to the image center. Dynamic focus tilts the focal plane about that center, using the tilt of the sample.

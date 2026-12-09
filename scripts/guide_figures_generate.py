@@ -382,7 +382,7 @@ def cut_face_tracking_figure(path, alpha_deg=70.0):
         f"(EBSD step of the\n FIB-only example)\n\n"
         f"working distance\n  + t·cos α = +{100 * c:.1f} nm\n"
         f"shift in the image\n  t·sin α = {100 * s_:.1f} nm\n"
-        f"EDAX box y_start\n  − t·tan α = −{100 * tn:.1f} nm",
+        f"EDAX box y_start\n  + t·tan α = +{100 * tn:.1f} nm",
         ha="left",
         va="center",
         fontsize=9.5,
@@ -416,7 +416,7 @@ def stage_update_modes_figure(path, slice_thickness_um=0.1, slices=200):
             va="center",
             fontsize=9,
         )
-        box = [-(k - 1) * slice_thickness_um * math.tan(a) for k in n]
+        box = [(k - 1) * slice_thickness_um * math.tan(a) for k in n]
         if alpha > 0:
             ax_box.plot(n, box, color=color, lw=2)
             ax_box.text(
@@ -450,7 +450,7 @@ def stage_update_modes_figure(path, slice_thickness_um=0.1, slices=200):
         fontsize=10.5,
     )
     ax_box.set_ylabel("EDAX scan-box y_start change (µm)")
-    ax_box.set_title("EDAX scan box: −(n − 1)·t·tan α", fontsize=10.5)
+    ax_box.set_title("EDAX scan box: +(n − 1)·t·tan α", fontsize=10.5)
     fig.tight_layout()
     fig.savefig(path, format=Path(path).suffix[1:], dpi=110)
     plt.close(fig)

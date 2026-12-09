@@ -341,7 +341,8 @@ def test_pattern_offset_rejects_axis_string():
 # frame, with alpha = s * pre_tilt + T for Z and alpha = 90 - T for Y+ and Y-
 # (zero pre-tilt). One point of the material moves t along the normal per
 # slice: t cos(alpha) along the beam (WD), t sin(alpha) across the image, and
-# -t tan(alpha) in EDAX y (tilt-corrected frame, box moved up).
+# +t tan(alpha) in EDAX y (tilt-corrected frame, box moved down; hardware
+# confirmed 2026-12-08).
 Z = adv.SectioningAxis.Z
 Y_NEG = adv.SectioningAxis.Y_NEG
 Y_POS = adv.SectioningAxis.Y_POS
@@ -379,20 +380,20 @@ def test_face_geometry_angle_and_factors(axis, pre_tilt, tilt, side, alpha):
 def test_face_geometry_mwe_ebsd_step_numbers():
     # FIB-only minimum working example: pre_tilt 36, EBSD at T = 34, fsl_mill.
     # alpha = 70 deg. cos 70 = 0.3420201433, sin 70 = 0.9396926208,
-    # tan 70 = 2.7474774195. The box moves up (EDAX -y), so its factor is
-    # negative.
+    # tan 70 = 2.7474774195. The box moves down (EDAX +y), so its factor is
+    # positive.
     got = _geo(Z, 36.0, 34.0, 1)
     assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
     assert got.image_shift_per_advance == pytest.approx(0.9396926208, abs=1e-9)
-    assert got.box_y_per_advance == pytest.approx(-2.7474774195, abs=1e-9)
+    assert got.box_y_per_advance == pytest.approx(2.7474774195, abs=1e-9)
 
 
 def test_face_geometry_reproduces_the_email_numbers():
-    # Email and slide 4: WD + t sin 20 = 34.20 nm and box -t / tan 20 =
-    # -274.7 nm per 100 nm slice at 70 deg.
+    # Email and slide 4: WD + t sin 20 = 34.20 nm and box +t / tan 20 =
+    # +274.7 nm per 100 nm slice at 70 deg.
     got = _geo(Z, 36.0, 34.0, 1)
     assert 0.1 * got.wd_per_advance * 1000 == pytest.approx(34.20, abs=0.005)
-    assert 0.1 * got.box_y_per_advance * 1000 == pytest.approx(-274.7, abs=0.05)
+    assert 0.1 * got.box_y_per_advance * 1000 == pytest.approx(274.7, abs=0.05)
 
 
 def test_face_geometry_face_on_moves_the_wd_one_to_one():
@@ -412,19 +413,19 @@ def test_face_geometry_mwe_mislabeled_side_gives_72_degrees():
     assert got.wd_per_advance == pytest.approx(0.3090169944, abs=1e-9)
 
 
-def test_face_geometry_box_is_image_shift_over_wd_with_a_minus_sign():
+def test_face_geometry_box_is_image_shift_over_wd():
     for alpha_t in (0.0, 10.0, 34.0, 50.0):
         got = _geo(Z, 36.0, alpha_t, 1)
         assert got.box_y_per_advance == pytest.approx(
-            -got.image_shift_per_advance / got.wd_per_advance, rel=1e-12
+            got.image_shift_per_advance / got.wd_per_advance, rel=1e-12
         )
 
 
-def test_face_geometry_box_moves_up_for_a_positive_angle():
+def test_face_geometry_box_moves_down_for_a_positive_angle():
     for tilt in range(-30, 50, 5):
         got = _geo(Z, 36.0, float(tilt), 1)
         if got.face_angle_deg > 0.0:
-            assert got.box_y_per_advance < 0.0
+            assert got.box_y_per_advance > 0.0
 
 
 def test_z_and_y_swap_sine_and_cosine_at_the_same_tilt():
@@ -440,7 +441,7 @@ def test_z_and_y_swap_sine_and_cosine_at_the_same_tilt():
 def test_face_geometry_edge_on_box_is_infinite():
     got = _geo(Y_NEG, 0.0, 0.0)
     assert got.face_angle_deg == pytest.approx(90.0, abs=1e-9)
-    assert got.box_y_per_advance == -math.inf
+    assert got.box_y_per_advance == math.inf
     assert got.wd_per_advance == pytest.approx(0.0, abs=1e-12)
 
 
@@ -676,25 +677,17 @@ MWE_EBSD = adv.CutFaceSettings(
     enabled=True,
     face_angle_deg=70.0,
     wd_per_advance=math.cos(math.radians(70.0)),
-    box_y_per_advance=-math.tan(math.radians(70.0)),
+    box_y_per_advance=math.tan(math.radians(70.0)),
 )
 
 
 def test_cut_face_track_mwe_slice_201():
     # never mode, t = 0.1 um, slice 201: B = 20 um. WD + 20 cos 70 =
-    # 6.840402866 um; box -20 tan 70 = -54.94954839 um.
+    # 6.840402866 um; box +20 tan 70 = +54.94954839 um.
     got = adv.cut_face_track(settings=MWE_EBSD, beam_advance_um=20.0)
     assert got.beam_advance_um == 20.0
     assert got.wd_change_um == pytest.approx(6.840402866, abs=1e-8)
-    assert got.box_y_shift_um == pytest.approx(-54.94954839, abs=1e-7)
-
-
-def test_box_sign_parse_default_and_values():
-    assert adv.box_sign_parse(value=None, step_name="s") == 1
-    assert adv.box_sign_parse(value=-1, step_name="s") == -1
-    for bad in (0, 2, "1", True, 1.0):
-        with pytest.raises(ValueError, match="edax_box_sign must be 1 or -1"):
-            adv.box_sign_parse(value=bad, step_name="s")
+    assert got.box_y_shift_um == pytest.approx(54.94954839, abs=1e-7)
 
 
 def test_cut_face_track_face_on_wd_follows_the_advance():
@@ -739,7 +732,7 @@ def test_cut_face_summary_states_angle_wd_and_box():
     )
     assert line == (
         "Step 'ebsd_1' cut face: face angle 70 deg from the electron beam; "
-        "WD +34.2 nm per 0.1 um slice; EDAX y_start_um -274.7 nm per slice."
+        "WD +34.2 nm per 0.1 um slice; EDAX y_start_um +274.7 nm per slice."
     )
 
 

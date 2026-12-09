@@ -135,16 +135,16 @@ Two mechanisms do this, and they are interchangeable in concept (user, 2026-12-0
 Before slice $n$ the face has receded $B_n$ along its normal ($B_n = (n-1)\,t$ with `never`, 0 with `every_slice`).
 Follow one point of the material (slide 4 of `FIB_SS_EBSD_movement.pdf`). It moves $B_n$ along the face normal $\hat a$:
 
-$$ \Delta\text{WD} = B_n\cos\alpha, \qquad \text{image shift} = B_n\sin\alpha, \qquad \Delta y_\text{EDAX} = -B_n\tan\alpha . $$
+$$ \Delta\text{WD} = B_n\cos\alpha, \qquad \text{image shift} = B_n\sin\alpha, \qquad \Delta y_\text{EDAX} = +B_n\tan\alpha . $$
 
 - $\cos\alpha = \lvert a_Z\rvert$, $\sin\alpha = \lvert a_Y\rvert$ from the face direction table above.
 - The EDAX box is placed in a tilt-corrected frame, so the image shift is divided by $\cos\alpha$.
-- The sign is $-1$: without a shift the box drifts down the face, and EDAX $-y$ (up) moves it back onto the same material (user and email, 2026-12-06).
+- The sign is $+1$: the box moves toward EDAX $+y$ (down). Hardware-confirmed on 2026-12-08 (user). The first derivation used $-1$ (EDAX $-y$, up) from the email of 2026-12-06. That sign was wrong, and the temporary `edax_box_sign` key that found the error is removed. Checked only for the **Z** geometry; **Y-** is unchecked.
 - Dynamic focus does not enter. The WD setpoint refers to the image center; dynamic focus tilts the focal plane about it, using the configured sample tilt (user, 2026-12-06).
 - Only the configured angles and `slice_thickness_um` enter. No factor is fitted to the slide measurements (user, 2026-12-06).
 - Autofocus, if enabled, starts from the predicted WD and corrects drift on top of it.
 
-At the MWE EBSD step ($\alpha = 70°$, $t = 0.1$ µm): +34.2 nm WD, 94.0 nm image shift, −274.7 nm EDAX $y$ per slice. Face-on: +0.1 µm WD, no shift.
+At the MWE EBSD step ($\alpha = 70°$, $t = 0.1$ µm): +34.2 nm WD, 94.0 nm image shift, +274.7 nm EDAX $y$ per slice. Face-on: +0.1 µm WD, no shift.
 
 **Withdrawn (2026-12-06), agent errors.**
 - A first build exposed `face_tracking.wd_reference` (`image_center`, `scan_box`) and `scan_box_sign`. The user rejected both: the correction runs in the backend, the sign is fixed at $-1$, and the only YAML key is the opt-out `track_cut_face`.

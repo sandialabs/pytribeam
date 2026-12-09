@@ -151,7 +151,7 @@ The run prints one line per slice: `FIB pattern center for slice N: (x, y) um ->
 ## Check 7: the EBSD scan box
 
 This settles [open question 2](status.md). The derivation is on the [design page](stage_update_design.md#cut-face-tracking-working-distance-and-scan-box).
-`track_cut_face` moves the EDAX box by $-B_n\tan\alpha$ along EDAX $y$. The sign comes from the user and the FIB-only team: without a shift the box drifts down the face, and $-y$ moves it back. The magnitude assumes EDAX places the box in a tilt-corrected frame. These checks confirm that frame.
+`track_cut_face` moves the EDAX box by $+B_n\tan\alpha$ along EDAX $y$. The sign was confirmed on hardware on 2026-12-08 (user): $+y$ (down) follows the material; the earlier $-y$ was wrong. The magnitude assumes EDAX places the box in a tilt-corrected frame. These checks confirm that frame.
 
 **7a, image-plane slope.** At the EBSD stage position, run a `never` config with `sectioning_axis: Y-` and `pre_tilt_deg: 0.0`, and an **image** step, alignment enabled with `use_beam_shift: false` (measure only), and a fiducial on the cut face. Set `max_slice_num: 20`, with `slice_thickness_um` as in your EBSD run. `Y-` requires `pre_tilt_deg: 0.0`, so use the EBSD stage tilt $T$ and no pre-tilt. A FIB step cuts the face between images, so include one.
 

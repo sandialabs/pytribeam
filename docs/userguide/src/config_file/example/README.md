@@ -30,7 +30,7 @@ The ion beam runs parallel to the pre-tilted surface and planes it, so **section
 
 1. **fib_slice** mills at **t_deg** −2 with **fib_mill**. Its pattern advances 0.1 µm per slice along the patterning y axis, plus the alignment residual.
 2. **sem_face** images the face face-on at **t_deg** 36 and the same rotation. Its face angle is $-36° + 36° = 0°$, so [track_cut_face](../steps/general/index.html#track_cut_face) adds 0.1 µm of working distance per slice.
-3. **ebsd_map** maps the face at **t_deg** 34 after a 180° rotation, with **fsl_mill**. Its face angle is $36° + 34° = 70°$. Its working distance grows 34.2 nm per slice, and its EDAX scan box moves 274.7 nm toward $-y$ per slice.
+3. **ebsd_map** maps the face at **t_deg** 34 after a 180° rotation, with **fsl_mill**. Its face angle is $36° + 34° = 70°$. Its working distance grows 34.2 nm per slice, and its EDAX scan box moves 274.7 nm toward $+y$ (down in EDAX) per slice.
 
 The stage positions, beam currents, EDAX connection, and file paths are placeholders. Replace them with values for your sample and microscope.
 

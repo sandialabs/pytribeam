@@ -397,7 +397,7 @@ def _tracked_step(operation_settings, *, step_type, box=True):
         enabled=True,
         face_angle_deg=70.0,
         wd_per_advance=COS70,
-        box_y_per_advance=-TAN70 if box else None,
+        box_y_per_advance=TAN70 if box else None,
     )
     return _step(operation_settings, step_type=step_type)._replace(
         name="ebsd_1", cut_face_settings=settings
@@ -426,16 +426,16 @@ def test_cut_face_apply_never_moves_wd_and_box(tmp_path):
     general = _general(tmp_path, advance.StageUpdateMode.NEVER)
     got = workflow.cut_face_apply(step=step, general_settings=general, slice_number=201)
     settings = got.step.operation_settings
-    # WD +20 * cos 70 = 6.8404 um = 0.0068404 mm; box -20 * tan 70 = -54.9495 um.
+    # WD +20 * cos 70 = 6.8404 um = 0.0068404 mm; box +20 * tan 70 = +54.9495 um.
     assert settings.image.beam.settings.working_dist_mm == pytest.approx(
         4.56 + 20 * COS70 * 1e-3, abs=1e-12
     )
-    assert settings.scan_box.y_start_um == pytest.approx(-51.0 - 20 * TAN70, abs=1e-9)
+    assert settings.scan_box.y_start_um == pytest.approx(-51.0 + 20 * TAN70, abs=1e-9)
     assert settings.scan_box.x_start_um == -45.0
     assert got.beam_advance_um == pytest.approx(20.0, abs=1e-9)
     assert got.wd_configured_mm == 4.56
     assert got.wd_predicted_mm == pytest.approx(4.56 + 20 * COS70 * 1e-3, abs=1e-12)
-    assert got.box_y_start_um == pytest.approx(-51.0 - 20 * TAN70, abs=1e-9)
+    assert got.box_y_start_um == pytest.approx(-51.0 + 20 * TAN70, abs=1e-9)
     # The configured step is unchanged.
     assert step.operation_settings.scan_box.y_start_um == -51.0
     assert step.operation_settings.image.beam.settings.working_dist_mm == 4.56
@@ -495,7 +495,7 @@ def test_working_distance_log_writes_one_row(tmp_path):
     assert row["WD Predicted"] == pytest.approx(4.56 + 20 * COS70 * 1e-3, abs=1e-12)
     assert row["WD Read Back"] == 4.5672
     assert row["Face Angle"] == pytest.approx(70.0, abs=1e-12)
-    assert row["Box Y Start"] == pytest.approx(-51.0 - 20 * TAN70, abs=1e-9)
+    assert row["Box Y Start"] == pytest.approx(-51.0 + 20 * TAN70, abs=1e-9)
 
 
 def test_working_distance_log_untracked_step_has_nan_angle_and_box(tmp_path):
@@ -568,4 +568,4 @@ def test_perform_step_tracks_before_alignment_and_the_map(
         ("wd_log", 201),
     ]
     assert seen["alignment_wd_mm"] == pytest.approx(4.56 + 20 * COS70 * 1e-3)
-    assert seen["map_y_start_um"] == pytest.approx(-51.0 - 20 * TAN70, abs=1e-9)
+    assert seen["map_y_start_um"] == pytest.approx(-51.0 + 20 * TAN70, abs=1e-9)

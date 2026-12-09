@@ -47,7 +47,6 @@ __all__ = [
     "CutFaceSettings",
     "CutFaceTrack",
     "track_cut_face_parse",
-    "box_sign_parse",
     "cut_face_track",
     "cut_face_summary_compose",
     "LineFit",
@@ -518,11 +517,12 @@ class FaceGeometry(NamedTuple):
       um of advance. Negative when the beam cannot see the face.
     - ``image_shift_per_advance``: ``sin(alpha)``, um of shift across the
       image per um of advance, with zero scan rotation.
-    - ``box_y_per_advance``: ``-tan(alpha)``, um of EDAX ``y_start_um`` change
+    - ``box_y_per_advance``: ``+tan(alpha)``, um of EDAX ``y_start_um`` change
       per um of advance. EDAX places the box in a tilt-corrected frame, so the
-      image shift is divided by ``cos(alpha)``; the minus sign moves the box
-      up (EDAX ``-y``), back onto the same material. Signed infinity for an
-      edge-on face (``|cos(alpha)| < EDGE_ON_COS_MIN``).
+      image shift is divided by ``cos(alpha)``. The plus sign moves the box
+      toward EDAX ``+y`` (down). Hardware-confirmed on 2026-12-08 for the Z
+      geometry of the FIB-only example; not checked for ``Y_NEG``. Signed
+      infinity for an edge-on face (``|cos(alpha)| < EDGE_ON_COS_MIN``).
     """
 
     face_angle_deg: float
@@ -560,9 +560,9 @@ def face_geometry(
     cos_alpha = normal[2]
     sin_alpha = -normal[1]
     if abs(cos_alpha) < EDGE_ON_COS_MIN:
-        box = math.copysign(math.inf, -sin_alpha)
+        box = math.copysign(math.inf, sin_alpha)
     else:
-        box = -sin_alpha / cos_alpha
+        box = sin_alpha / cos_alpha
     return FaceGeometry(
         face_angle_deg=math.degrees(math.atan2(sin_alpha, cos_alpha)),
         wd_per_advance=cos_alpha,
@@ -740,7 +740,7 @@ class CutFaceSettings(NamedTuple):
       geometry cannot be computed and the correction is zero anyway
       (``every_slice``).
     - ``wd_per_advance``: ``cos(alpha)``, um of WD per um of beam-side advance.
-    - ``box_y_per_advance``: ``-tan(alpha)``, um of EDAX ``y_start_um`` per um
+    - ``box_y_per_advance``: ``+tan(alpha)``, um of EDAX ``y_start_um`` per um
       of beam-side advance; ``None`` for a step without a tracked EDAX box.
     """
 
@@ -754,8 +754,8 @@ class CutFaceTrack(NamedTuple):
     """One slice's cut-face correction, in microns.
 
     ``wd_change_um`` is added to the configured working distance.
-    ``box_y_shift_um`` is added to the EDAX ``y_start_um`` (negative: the box
-    moves up), or ``None`` without a tracked box. Both are 0 when the
+    ``box_y_shift_um`` is added to the EDAX ``y_start_um`` (positive: the box
+    moves down), or ``None`` without a tracked box. Both are 0 when the
     beam-side advance is 0 (``every_slice``).
     """
 
@@ -779,24 +779,6 @@ def track_cut_face_parse(*, value: Any, step_name: str) -> Optional[bool]:
     )
 
 
-def box_sign_parse(*, value: Any, step_name: str) -> int:
-    """Validate ``step_general.edax_box_sign`` (temporary): 1 or -1, default 1.
-
-    The sign multiplies the derived EDAX ``y_start_um`` shift. ``1`` keeps the
-    derived ``-B_n * tan(alpha)`` (the box moves toward -y). ``-1`` gives
-    ``+B_n * tan(alpha)`` (toward +y). Hardware decides which one is right.
-    """
-
-    if value is None:
-        return 1
-    if not isinstance(value, int) or isinstance(value, bool) or value not in (1, -1):
-        raise ValueError(
-            f"In step '{step_name}', step_general.edax_box_sign must be 1 or -1, "
-            f"but {value!r} was provided."
-        )
-    return value
-
-
 def cut_face_track(
     *, settings: CutFaceSettings, beam_advance_um: float
 ) -> CutFaceTrack:
@@ -804,7 +786,7 @@ def cut_face_track(
 
     ``beam_advance_um`` is ``B_n`` from :func:`split`: 0 for ``every_slice``,
     so the working distance and the box stay at their configured values.
-    WD change ``= B_n * cos(alpha)``; box shift ``= -B_n * tan(alpha)``.
+    WD change ``= B_n * cos(alpha)``; box shift ``= +B_n * tan(alpha)``.
     """
 
     if (

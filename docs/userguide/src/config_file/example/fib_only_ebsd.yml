@@ -175,7 +175,7 @@ steps:
           t_deg: 34.0
           r_deg: 65.0
       # track_cut_face defaults to true: alpha = 70, +34.2 nm WD and
-      # EDAX y_start -274.7 nm per slice
+      # EDAX y_start +274.7 nm per slice
     beam:
       type: electron
       voltage_kv: 20.0

@@ -1577,16 +1577,8 @@ track_cut_face = _checkbox(
     True,
     "Follow the receding cut face when the stage does not take up the advance "
     "(stage update mode never): the working distance changes by +slice * cos(alpha) per slice, "
-    "and the EDAX scan box y_start by -slice * tan(alpha). On by default. Uncheck it on a step "
+    "and the EDAX scan box y_start by +slice * tan(alpha). On by default. Uncheck it on a step "
     "that images with the ion beam, because only an electron-beam step can track the cut face.",
-)
-
-edax_box_sign = _optional_menu(
-    "EDAX Box Sign",
-    "Temporary. 1 (default) moves the EDAX scan box y_start by -slice * tan(alpha) per "
-    "slice. -1 moves it by +slice * tan(alpha). Set by hardware testing.",
-    pattern_advance_signs,
-    int,
 )
 
 alignment_lut = LUT("alignment")
@@ -1817,8 +1809,6 @@ pattern_advance_lut.add_entry(
 # Electron-beam image, EBSD and EDS steps follow the cut face.
 for _lut in (image_lut, ebsd_lut, eds_lut):
     _lut["step_general"].add_entry("track_cut_face", deepcopy(track_cut_face))
-# The EDAX box exists only on EBSD steps.
-ebsd_lut["step_general"].add_entry("edax_box_sign", deepcopy(edax_box_sign))
 # Alignment applies to image, fib, EBSD and EDS steps. Autofocus skips fib steps.
 for _lut in (image_lut, fib_lut, ebsd_lut, eds_lut):
     _lut["step_general"].add_entry("alignment", deepcopy(alignment_lut))
