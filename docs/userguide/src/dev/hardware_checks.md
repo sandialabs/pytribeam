@@ -144,6 +144,7 @@ This confirms decisions 36 and 39 on the new loop: the pattern advances by $(n-1
 Write a `never` config with one **fib** step, a rectangle pattern, `advance: {axis: y, sign: 1}`, and alignment with `use_pattern_shift: true`. Set `max_slice_num: 5` and `slice_thickness_um` large enough to see in the ion image (for example 1.0).
 After the run, read the ion images in `<exp_dir>/<step name>/` (one per slice) and measure the distance between the milled rectangles.
 Paste back the five images, or the five measured centers. Each center should move 1.0 µm from the last along the advance axis, to within the alignment residual.
+*Partial result, 2026-12-08 (user):* with `advance: {axis: y, sign: -1}` the pattern moved down in the ion image, so patterning +y is up and `sign: 1` moves it up. The distance per slice and the residual placement are not yet reported.
 
 The run prints one line per slice: `FIB pattern center for slice N: (x, y) um -> (x, y) um`. Paste back those lines too.
 

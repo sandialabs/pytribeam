@@ -117,9 +117,11 @@ Each convention below is stated where the code makes the number.
 | Measured shift in length | image plane, meters | The pixel shift times the pixel size, $\text{HFW} / \text{image width in pixels}$. This assumes square pixels and a full-frame scan. |
 | Beam-shift correction | beam shift | For a measured shift $(\Delta x, \Delta y)$, the new beam shift is $(x - \Delta x,\; y + \Delta y)$. |
 | Residual pattern shift | patterning, +y up | A residual $(\Delta x, \Delta y)$ moves the pattern center by $(+\Delta x,\; -\Delta y)$. |
-| Pattern advance | patterning | $\text{sign} \cdot B_n$ along the configured axis. See [advance](../config_file/steps/fib/index.html#advance). |
+| Pattern advance | patterning, +y up | $\text{sign} \cdot B_n$ along the configured axis. `y` with `sign: 1` moves the pattern up in the ion image. See [advance](../config_file/steps/fib/index.html#advance). |
 
 The pattern advance and the residual pattern shift are linear only when the ion beam is perpendicular to the sample top surface.
 An EBSD scan box needs a different correction: EBSD images the face with the electron beam at the face angle $\alpha$, which depends on the **sectioning_axis** ($\alpha = s\varphi + T$ for **Z**, $90° - T$ for **Y±**). Per unit of beam-side advance, the face moves $\sin\alpha$ in the image and $\tan\alpha$ in the tilt-corrected sample frame that EDAX uses. [track_cut_face](../config_file/steps/general/index.html#track_cut_face) shifts an EDAX scan box by $-B_n\tan\alpha$ along EDAX $y$, and raises the working distance by $B_n\cos\alpha$. The [design page](../dev/stage_update_design.md#cut-face-tracking-working-distance-and-scan-box) has the derivation.
 
-Both signs are hardware-verified: the first FIB-only experiments converged with the beam-shift rule, and the residual pattern shift placed patterns as intended (user, 2026-12-03).
+The beam-shift rule and the residual pattern shift were verified in the first FIB-only experiments (user, 2026-12-03). The pattern-advance direction was verified on 2026-12-08: `y` with `sign: -1` moved the pattern down in the ion image, so `sign: 1` moves it up.
+
+The measured shift and the pattern shift are displacements, so the different origins do not matter (upper-left corner for the image, field-of-view center for the patterning frame). Only the axis directions matter: $+x$ is the same, and $+y$ is opposite.

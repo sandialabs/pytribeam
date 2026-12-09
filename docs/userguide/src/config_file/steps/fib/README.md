@@ -46,7 +46,7 @@ To start milling beyond the first center, for example after a manual first cut, 
 If [alignment](../general/index.html#alignment) is enabled with **use_pattern_shift**, the step also adds the final alignment residual.
 
 - **axis** (*str*): The [patterning-frame](../../../reference_frame/index.html#patterning-coordinate-system) axis the pattern advances along, `x` or `y`.
-- **sign** (*int*): The advance direction along **axis**, `1` or `-1`.
+- **sign** (*int*): The advance direction along **axis**, `1` or `-1`. The direction is in the patterning frame, where +y is **up** in the ion image. The image frame has +y down. With **axis** `y`, `sign: 1` moves the pattern up each slice, and `sign: -1` moves it down. Hardware-verified (user, 2026-12-08): `y` with `-1` milled each slice lower in the ion image.
 
 Only the **rectangle**, **regular_cross_section**, and **cleaning_cross_section** types can advance. A **selected_area** pattern with **stage_update_mode** of **never** or **interval** is a validation error.
 

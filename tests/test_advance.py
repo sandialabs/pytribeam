@@ -273,6 +273,15 @@ def test_pattern_offset_x_minus():
     assert o.dy_um == 0.0
 
 
+def test_pattern_offset_y_plus_moves_up_in_the_patterning_frame():
+    # Hardware, 2026-12-08: advance {axis: y, sign: 1} milled each slice higher
+    # in the ion image (patterning +y is up); sign -1 moved the pattern down.
+    plus = _offset(11, 0.1, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, 1))
+    assert (plus.dx_um, plus.dy_um) == (0.0, pytest.approx(1.0, abs=TOL_UM))
+    minus = _offset(11, 0.1, StageUpdateMode.NEVER, PatternAdvance(PatternAxis.Y, -1))
+    assert (minus.dx_um, minus.dy_um) == (0.0, pytest.approx(-1.0, abs=TOL_UM))
+
+
 def test_pattern_offset_every_slice_is_zero():
     # The stage takes the whole advance, so the pattern stays at its center.
     o = _offset(10, 2.0, StageUpdateMode.EVERY_SLICE, PatternAdvance(PatternAxis.Y, 1))
