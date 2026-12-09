@@ -503,7 +503,9 @@ def retract_all_devices(
     initial_view = tbt.ViewQuad(microscope.imaging.get_active_view())
     device_access(microscope)
 
-    for detector in microscope.detector.type.available_values:
+    for detector in img.get_available_detector_types(
+        microscope=microscope, device=tbt.Device.ELECTRON_BEAM
+    ):  # all insertable devices are assumed acessible by e-beam imaging
         detector = tbt.DetectorType(detector)  # overwrite
         state = detector_state(
             microscope=microscope,
