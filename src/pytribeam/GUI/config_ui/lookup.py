@@ -1679,7 +1679,16 @@ alignment_lut.add_entry(
     _checkbox(
         "Save Debug Images",
         True,
-        "Save the match images and heatmaps of each iteration.",
+        "Save an overlay of each match, with the matched box drawn, to <parent>/alignment/<step name>/match_box.",
+    ),
+)
+alignment_lut.add_entry(
+    "save_debug_heatmap",
+    _checkbox(
+        "Save Score Maps",
+        True,
+        "Save the cross-correlation score map of each match as a PNG in <parent>/alignment/<step name>/heatmap. "
+        "On by default. Uncheck it for a long run: each map costs a second template-match pass.",
     ),
 )
 alignment_lut.add_entry(
@@ -1689,7 +1698,8 @@ alignment_lut.add_entry(
         "",
         ctk.PathEntry,
         {"dtype": str, "directory": True},
-        "Where the debug images go. Empty: <exp_dir>/alignment_debug/<step name>.",
+        "The parent folder for debug output. Alignment writes to <parent>/alignment/<step name>/ "
+        "(subfolders match_box and heatmap), so you do not name it. Empty: <exp_dir>/debug.",
         str,
         _V13,
     ),

@@ -80,7 +80,8 @@ def test_enabled_fib_defaults(refs):
         use_beam_shift=True,
         use_pattern_shift=True,
         save_debug_images=True,
-        debug_dir=Path("/exp") / "alignment_debug" / "fib_slice",
+        debug_dir=Path("/exp") / "debug" / "alignment" / "fib_slice",
+        save_debug_heatmap=True,
     )
 
 
@@ -106,9 +107,11 @@ def test_explicit_values(refs, tmp_path):
             use_beam_shift=False,
             use_pattern_shift=False,
             save_debug_images=False,
+            save_debug_heatmap=True,
             debug_dir=str(tmp_path / "dbg"),
         )
     )
+    assert got.save_debug_heatmap is True
     assert got.match_threshold == 0.9
     assert got.max_pixel_shift == 1.0 and isinstance(got.max_pixel_shift, float)
     assert got.max_iterations == 5
@@ -119,7 +122,23 @@ def test_explicit_values(refs, tmp_path):
         False,
         False,
     )
-    assert got.debug_dir == tmp_path / "dbg"
+    # the YAML value is the parent; alignment adds its own named folder
+    assert got.debug_dir == tmp_path / "dbg" / "alignment" / "fib_slice"
+
+
+def test_heatmap_follows_save_debug_images_unless_set(refs):
+    assert _parse(_enabled(refs)).save_debug_heatmap is True
+    assert _parse(_enabled(refs, save_debug_images=False)).save_debug_heatmap is False
+    assert (
+        _parse(_enabled(refs, save_debug_images=False, save_debug_heatmap=True))
+    ).save_debug_heatmap is True
+    assert (
+        _parse(_enabled(refs, save_debug_images=True, save_debug_heatmap=False))
+    ).save_debug_heatmap is False
+    # null means "follow", like an absent key
+    assert (
+        _parse(_enabled(refs, save_debug_images=False, save_debug_heatmap=None))
+    ).save_debug_heatmap is False
 
 
 # --- enabled: errors ----------------------------------------------------------
@@ -150,6 +169,7 @@ def test_reference_file_must_exist(refs, tmp_path):
         ("max_residual_for_pattern_shift_um", -0.1, ">= 0.0"),
         ("use_beam_shift", "yes", "true or false"),
         ("save_debug_images", 1, "true or false"),
+        ("save_debug_heatmap", "yes", "true or false"),
         ("debug_dir", 5, "path string"),
     ],
 )
@@ -387,7 +407,7 @@ def test_measure_template_offset_reports_pixels_meters_and_debug_image(
     )
     assert got.relative_shift_m.dx == pytest.approx(7.0e-6, abs=0.05e-6)
     assert got.relative_shift_m.dy == pytest.approx(-3.0e-6, abs=0.05e-6)
-    assert got.debug_image_path == tmp_path / "debug" / (
+    assert got.debug_image_path == tmp_path / "debug" / "match_box" / (
         "slice_0001_iter_01_template_match.png"
     )
     assert got.debug_image_path.is_file()
@@ -396,7 +416,9 @@ def test_measure_template_offset_reports_pixels_meters_and_debug_image(
 def test_measure_template_offset_skips_debug_image_when_disabled(
     tmp_path, scene, references
 ):
-    settings = _settings(references, tmp_path, save_debug_images=False)
+    settings = _settings(
+        references, tmp_path, save_debug_images=False, save_debug_heatmap=False
+    )
     baseline, _ = al.baseline_measure(settings=settings)
     got = al.measure_template_offset(
         input_image=references[0],
@@ -406,6 +428,49 @@ def test_measure_template_offset_skips_debug_image_when_disabled(
     )
     assert got.debug_image_path is None
     assert not (tmp_path / "debug").exists()
+
+
+def test_measure_template_offset_saves_the_score_map_when_enabled(
+    tmp_path, scene, references
+):
+    settings = _settings(
+        references, tmp_path, save_debug_images=False, save_debug_heatmap=True
+    )
+    baseline, _ = al.baseline_measure(settings=settings)
+    got = al.measure_template_offset(
+        input_image=references[0],
+        settings=al._template_settings(settings),
+        baseline_match_px=baseline,
+        px_res_m=PIXEL_M,
+        debug_name="slice_0001_iter_01.png",
+    )
+    assert got.debug_image_path is None  # the overlay is independent of the map
+    assert got.debug_heatmap_path == tmp_path / "debug" / "heatmap" / (
+        "slice_0001_iter_01_template_heatmap.png"
+    )
+    heatmap = np.asarray(Image.open(got.debug_heatmap_path))
+    assert heatmap.dtype == np.uint8
+    # Scaled from minimum to maximum: the brightest pixel is the match.
+    assert heatmap.max() == 255 and heatmap.min() == 0
+    row, col = np.unravel_index(np.argmax(heatmap), heatmap.shape)
+    assert (col, row) == pytest.approx(
+        (got.match_position_px.dx, got.match_position_px.dy), abs=1.0
+    )
+
+
+def test_measure_template_offset_saves_no_score_map_when_switched_off(
+    tmp_path, scene, references
+):
+    settings = _settings(references, tmp_path, save_debug_heatmap=False)
+    baseline, _ = al.baseline_measure(settings=settings)
+    got = al.measure_template_offset(
+        input_image=references[0],
+        settings=al._template_settings(settings),
+        baseline_match_px=baseline,
+        px_res_m=PIXEL_M,
+    )
+    assert got.debug_heatmap_path is None
+    assert not (tmp_path / "debug" / "heatmap").exists()
 
 
 def test_baseline_measure_rejects_a_reference_that_does_not_match_the_patch(
@@ -601,11 +666,14 @@ def test_run_is_keyword_only():
 def test_run_saves_a_debug_overlay_per_round(tmp_path, scene, references):
     scope = _FakeScope(tmp_path, scene, drift_px=(6.0, -4.0))
     _run(_settings(references, tmp_path), scope, slice_number=7)
-    names = sorted(p.name for p in (tmp_path / "debug").iterdir())
-    assert names == [
-        "slice_0007_iter_01_template_match.png",
-        "slice_0007_iter_02_template_match.png",
-    ]
+    debug = tmp_path / "debug"
+    assert sorted(p.name for p in debug.iterdir()) == ["heatmap", "match_box"]
+    for folder, suffix in (("match_box", "match"), ("heatmap", "heatmap")):
+        names = sorted(p.name for p in (debug / folder).iterdir())
+        assert names == [
+            f"slice_0007_iter_01_template_{suffix}.png",
+            f"slice_0007_iter_02_template_{suffix}.png",
+        ]
 
 
 # --- result_check -----------------------------------------------------------------

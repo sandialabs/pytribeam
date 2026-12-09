@@ -56,6 +56,10 @@ used in the project.
 __all__ = [
     "AlignmentStatus",
     "AlignmentResult",
+    "DEBUG_PARENT_DIRNAME",
+    "DEBUG_ALIGNMENT_DIRNAME",
+    "DEBUG_MATCH_BOX_DIRNAME",
+    "DEBUG_HEATMAP_DIRNAME",
     "pixel_size_compute",
     "beam_shift_compute",
     "beam_shift_within",
@@ -162,9 +166,11 @@ class TemplateMatchSettings(NamedTuple):
         :func:`template_match_subpixel`. If false, it uses integer-pixel
         :func:`template_match`.
     save_debug_heatmap
-        If true, save the normalized template-match response image when a debug
-        directory is available. This is disabled by default because heatmaps can
-        be large and are usually only needed during tuning.
+        If true, save the normalized template-match response image to
+        ``debug_dir / "heatmap"`` when a debug directory is available. The
+        record's own default is false; ``settings_parse`` sets it to the value
+        of ``save_debug_images`` unless the YAML says otherwise. Overlays go to
+        ``debug_dir / "match_box"``.
     """
 
     reference_patch_path: Path
@@ -562,6 +568,7 @@ def save_template_match_heatmap(
         scaled = np.zeros_like(response, dtype=np.float32)
 
     heatmap_uint8 = np.clip(255.0 * scaled, 0.0, 255.0).astype(np.uint8)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(heatmap_uint8).save(output_path)
 
     return output_path
@@ -1027,14 +1034,18 @@ def measure_template_offset(
                 reference_patch=settings.reference_patch_path,
                 match_position_px=match_position_px,
                 score=score,
-                output_path=settings.debug_dir / f"{debug_stem}_template_match.png",
+                output_path=settings.debug_dir
+                / DEBUG_MATCH_BOX_DIRNAME
+                / f"{debug_stem}_template_match.png",
             )
 
         if settings.save_debug_heatmap:
             debug_heatmap_path = save_template_match_heatmap(
                 input_image=input_image,
                 reference_patch=settings.reference_patch_path,
-                output_path=settings.debug_dir / f"{debug_stem}_template_heatmap.png",
+                output_path=settings.debug_dir
+                / DEBUG_HEATMAP_DIRNAME
+                / f"{debug_stem}_template_heatmap.png",
             )
 
     return TemplateMatchMeasurement(
@@ -1073,7 +1084,15 @@ class AlignmentSettings(NamedTuple):
     use_pattern_shift: bool = False
     save_debug_images: bool = True
     debug_dir: Optional[Path] = None
+    save_debug_heatmap: bool = True
 
+
+# Debug layout: ``<parent>/alignment/<step name>/{match_box,heatmap}``. The parent
+# is ``step_general.alignment.debug_dir``, or ``<exp_dir>/debug`` when unset.
+DEBUG_PARENT_DIRNAME = "debug"
+DEBUG_ALIGNMENT_DIRNAME = "alignment"
+DEBUG_MATCH_BOX_DIRNAME = "match_box"
+DEBUG_HEATMAP_DIRNAME = "heatmap"
 
 _ALIGNMENT_KEYS = (
     "enabled",
@@ -1087,6 +1106,7 @@ _ALIGNMENT_KEYS = (
     "use_beam_shift",
     "use_pattern_shift",
     "save_debug_images",
+    "save_debug_heatmap",
     "debug_dir",
 )
 
@@ -1192,15 +1212,22 @@ def settings_parse(
         )
     save_debug_images = get("save_debug_images")
     _bool_check(value=save_debug_images, name=f"{where}.save_debug_images")
+    # The score map follows the overlay unless the file sets it.
+    save_debug_heatmap = settings.get("save_debug_heatmap")
+    if save_debug_heatmap is None:
+        save_debug_heatmap = save_debug_images
+    _bool_check(value=save_debug_heatmap, name=f"{where}.save_debug_heatmap")
 
-    debug_dir = settings.get("debug_dir")
-    if debug_dir is None:
-        debug_dir = Path(exp_dir) / "alignment_debug" / step_name
-    elif isinstance(debug_dir, (str, Path)):
-        debug_dir = Path(debug_dir)
+    # `debug_dir` in the YAML is the parent of all debug output. Alignment
+    # writes to its own named folder inside it, one per step.
+    debug_parent = settings.get("debug_dir")
+    if debug_parent is None:
+        debug_parent = Path(exp_dir) / DEBUG_PARENT_DIRNAME
+    if isinstance(debug_parent, (str, Path)):
+        debug_dir = Path(debug_parent) / DEBUG_ALIGNMENT_DIRNAME / step_name
     else:
         raise ValueError(
-            f"{where}.debug_dir must be a path string, but {debug_dir!r} was provided."
+            f"{where}.debug_dir must be a path string, but {debug_parent!r} was provided."
         )
 
     return AlignmentSettings(
@@ -1220,6 +1247,7 @@ def settings_parse(
         use_pattern_shift=use_pattern_shift,
         save_debug_images=save_debug_images,
         debug_dir=debug_dir,
+        save_debug_heatmap=save_debug_heatmap,
     )
 
 
@@ -1360,6 +1388,7 @@ def _template_settings(settings: AlignmentSettings) -> TemplateMatchSettings:
         max_iterations=settings.max_iterations,
         debug_dir=settings.debug_dir,
         save_debug_images=settings.save_debug_images,
+        save_debug_heatmap=settings.save_debug_heatmap,
     )
 
 

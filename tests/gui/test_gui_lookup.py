@@ -398,6 +398,7 @@ class TestVersion13Keys:
         assert flat[base + "use_beam_shift"].default is True
         assert flat[base + "use_pattern_shift"].default is True
         assert flat[base + "save_debug_images"].default is True
+        assert flat[base + "save_debug_heatmap"].default is True
         flat = get_lut("ebsd", 1.3)
         flat.flatten()
         assert flat["step_general/track_cut_face"].default is True

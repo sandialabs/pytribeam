@@ -111,9 +111,11 @@ Every run appends one row to the step's `Alignment` dataset in the h5 log, befor
 
 - **use_pattern_shift** (*bool*): Whether a **fib** step adds the final residual to its pattern center. Default `true` for **fib** steps and `false` for others. Setting `true` on a non-**fib** step is a validation error.
 
-- **save_debug_images** (*bool*): Whether to save an overlay of each match. Default `true`.
+- **save_debug_images** (*bool*): Whether to save an overlay of each match, with the matched box drawn on the image, to `<alignment debug folder>/match_box/slice_<NNNN>_iter_<NN>_template_match.png`. Default `true`.
 
-- **debug_dir** (*str*): The folder for overlay images. Default `<exp_dir>/alignment_debug/<step name>`.
+- **save_debug_heatmap** (*bool*): Whether to save the cross-correlation score map of each match to `<alignment debug folder>/heatmap/slice_<NNNN>_iter_<NN>_template_heatmap.png`, an 8-bit PNG. The map is the normalized cross-correlation of the patch over the image (`skimage.feature.match_template`), scaled linearly from its minimum to its maximum, so the brightest pixel is the match and the gray levels do not carry the score. The score itself is in the `Alignment` log. Default: the value of **save_debug_images**, so debugging output includes the map unless the key says `false`. A `true` here works with **save_debug_images** `false`. Each map needs a second template-match pass and has the size of the image minus the patch (about 1.5 MB uncompressed at 1536x1024); neither the time nor the compressed size is measured. Set `false` for a long run.
+
+- **debug_dir** (*str*): The parent folder for debug output. Alignment does not write into it directly. It creates its own folder per step: `<debug_dir>/alignment/<step name>/`, with the subfolders `match_box/` and `heatmap/` inside. You never name that folder, and two steps never share one. Default `<exp_dir>/debug`, so the default alignment folder is `<exp_dir>/debug/alignment/<step name>/`. Earlier drafts of 1.3 used `<exp_dir>/alignment_debug/<step name>`.
 
 The sign conventions for the shift, the beam-shift correction, and the pattern shift are on the [Reference Frame Conventions](../../../reference_frame/index.html#alignment-sign-conventions) page.
 
