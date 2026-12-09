@@ -689,6 +689,14 @@ def test_cut_face_track_mwe_slice_201():
     assert got.box_y_shift_um == pytest.approx(-54.94954839, abs=1e-7)
 
 
+def test_box_sign_parse_default_and_values():
+    assert adv.box_sign_parse(value=None, step_name="s") == 1
+    assert adv.box_sign_parse(value=-1, step_name="s") == -1
+    for bad in (0, 2, "1", True, 1.0):
+        with pytest.raises(ValueError, match="edax_box_sign must be 1 or -1"):
+            adv.box_sign_parse(value=bad, step_name="s")
+
+
 def test_cut_face_track_face_on_wd_follows_the_advance():
     settings = adv.CutFaceSettings(enabled=True, face_angle_deg=0.0, wd_per_advance=1.0)
     got = adv.cut_face_track(settings=settings, beam_advance_um=0.3)

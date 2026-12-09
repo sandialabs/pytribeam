@@ -47,6 +47,7 @@ __all__ = [
     "CutFaceSettings",
     "CutFaceTrack",
     "track_cut_face_parse",
+    "box_sign_parse",
     "cut_face_track",
     "cut_face_summary_compose",
     "LineFit",
@@ -776,6 +777,24 @@ def track_cut_face_parse(*, value: Any, step_name: str) -> Optional[bool]:
         f"In step '{step_name}', step_general.track_cut_face must be true or "
         f"false, but {value!r} was provided."
     )
+
+
+def box_sign_parse(*, value: Any, step_name: str) -> int:
+    """Validate ``step_general.edax_box_sign`` (temporary): 1 or -1, default 1.
+
+    The sign multiplies the derived EDAX ``y_start_um`` shift. ``1`` keeps the
+    derived ``-B_n * tan(alpha)`` (the box moves toward -y). ``-1`` gives
+    ``+B_n * tan(alpha)`` (toward +y). Hardware decides which one is right.
+    """
+
+    if value is None:
+        return 1
+    if not isinstance(value, int) or isinstance(value, bool) or value not in (1, -1):
+        raise ValueError(
+            f"In step '{step_name}', step_general.edax_box_sign must be 1 or -1, "
+            f"but {value!r} was provided."
+        )
+    return value
 
 
 def cut_face_track(

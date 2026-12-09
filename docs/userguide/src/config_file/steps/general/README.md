@@ -185,6 +185,8 @@ The two are the same correction. In the YAML, the only setting is whether a step
   Default `true` for **image**, **ebsd**, and **eds** steps that image with the electron beam. Set `false` for a step that images something other than the cut face, such as a fiducial on the top surface. Such a step keeps **working_dist_mm** and its scan box on every slice.
   Other steps (ion-beam images, **fib**, **laser**, **custom**) do not track the face. On those steps the key must be omitted or `false`.
   With **every_slice**, the key changes nothing, because the correction is zero.
+- **edax_box_sign** (*int*): **Temporary hardware toggle**, on **ebsd** steps only. Version `1.3` only. Allowed values `1` (default) and `-1`.
+  It multiplies the EDAX scan-box shift. `1` gives $y_\text{start} = \text{y\_start\_um} - B_n\tan\alpha$ (toward $-y$). `-1` gives $+B_n\tan\alpha$ (toward $+y$). It does not change the working-distance change. Hardware testing on 2026-12-08 suggested the derived direction is flipped, so set `-1` and report whether the box then follows the material. Once hardware confirms a direction, the derivation changes and this key goes away.
 
 ### Working distance and scan box
 

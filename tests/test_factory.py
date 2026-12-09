@@ -1539,6 +1539,16 @@ class TestCutFaceGeometry:
         assert got.box_y_per_advance == pytest.approx(-2.7474774195, abs=1e-9)
 
     @pytest.mark.simulated
+    def test_box_sign_minus_one_flips_the_box_shift(self):
+        # Temporary hardware toggle: -1 moves the box toward +y.
+        got = _mwe_cut_face(box_sign=-1)
+        assert got.box_y_per_advance == pytest.approx(2.7474774195, abs=1e-9)
+        assert got.wd_per_advance == _mwe_cut_face().wd_per_advance
+
+    def test_bad_box_sign_is_rejected(self):
+        with pytest.raises(ValueError, match="edax_box_sign must be 1 or -1"):
+            _mwe_cut_face(box_sign=2)
+
     def test_oxford_tracks_the_wd_without_a_box(self):
         got = _mwe_cut_face(general_settings=_mwe_general(tbt.ExternalDeviceOEM.OXFORD))
         assert got.wd_per_advance == pytest.approx(0.3420201433, abs=1e-9)
