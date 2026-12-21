@@ -72,3 +72,6 @@ pytribeam_install.log
 .claude/
 .codex/
 .opencode-workspace/
+
+# API folders
+oxford_api/
