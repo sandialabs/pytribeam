@@ -18,6 +18,7 @@ specification of how AZtec behaves; verify on hardware (see
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 import uuid
@@ -852,9 +853,9 @@ class _NativeSession:
         folder = folder or r"C:\AZtec\Projects"
         sep = "\\" if ("\\" in folder or folder[1:2] == ":") else "/"
         file_name = sep.join([folder.rstrip("\\/"), name, name + ".oipx"])
-        if sep == "/" and self._sim.write_export_files:
-            import os
-
+        # Create the folders only when the parent folder exists on this PC. A path
+        # such as D:\pytribeam_not_on_this_pc stands for a folder on the AZtec PC.
+        if self._sim.write_export_files and os.path.isdir(folder):
             os.makedirs(os.path.join(os.path.dirname(file_name), "data"), exist_ok=True)
         p = self._sim.add(_Item(name, E.DataType.PROJECT, None, file_name=file_name))
         s = self._sim.add(_Item("Specimen 1", E.DataType.SPECIMEN, p))
@@ -913,8 +914,6 @@ class _NativeSession:
     def BatchExport(self, guid, folder):
         self._sim.exports.append((folder, guid, -1))
         if self._sim.write_export_files:
-            import os
-
             for m in self._sim.of_type(E.DataType.EBSD_MAP):
                 write_fake_h5oina(
                     os.path.join(folder, "%s.h5oina" % m.Label.replace(" ", "_")),
@@ -1065,14 +1064,12 @@ class Simulator:
         return site
 
     def write_ebsp(self, map_item, site):
-        import os
-
         node = site
         while node is not None and node.DataType != E.DataType.PROJECT:
             node = node.parent
         fn = getattr(node, "file_name", None) if node else None
-        if not fn or "\\" in fn:
-            return  # Windows-style path: not writable from the test machine
+        if not fn or not os.path.isdir(os.path.dirname(os.path.dirname(fn))):
+            return  # the folder that holds the project is not on this PC
         data_dir = os.path.join(os.path.dirname(fn), "data")
         os.makedirs(data_dir, exist_ok=True)
         with open(os.path.join(data_dir, "%s.ebsp" % map_item.Id), "wb") as f:
