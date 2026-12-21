@@ -340,18 +340,19 @@ class TestMaps:
         assert all_disconnected(sim)
 
     @pytest.mark.parametrize(
-        "step, expected",
+        "step, technique, expected",
         [
-            (ebsd_settings(), AcquisitionType.EBSD_MAP),
+            (ebsd_settings(), "EBSD", AcquisitionType.EBSD_MAP),
             (
                 ebsd_settings(enable_eds=True),
+                "EBSD",
                 AcquisitionType.EBSD_MAP | AcquisitionType.EDS_MAP,
             ),
-            (eds_settings(), AcquisitionType.EDS_MAP),
+            (eds_settings(), "EDS", AcquisitionType.EDS_MAP),
         ],
     )
-    def test_acquisition_type(self, step, expected):
-        assert oxford_adapter._acquisition_type(step) == expected
+    def test_acquisition_type(self, step, technique, expected):
+        assert oxford_adapter._acquisition_type(step, technique=technique) == expected
 
     def test_map_name(self):
         assert oxford_adapter.map_name("ebsd_1", 7) == "ebsd_1_slice_0007"

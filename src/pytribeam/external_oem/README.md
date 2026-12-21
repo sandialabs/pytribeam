@@ -100,9 +100,11 @@ today. Having different OEMs for EBSD and EDS stays forbidden, as
 ```
 external_oem/
 ├── dispatch.py          # public API: resolve backend, forward, log metrics
-├── core/
+├── core/                # imports no AutoScript
 │   ├── vendor.py        # (existing) DetectorVendor enum
-│   └── errors.py        # (existing) DetectorError, APICallError, ConfigurationError
+│   ├── errors.py        # (existing) DetectorError, APICallError, ConfigurationError
+│   ├── types.py         # external OEM enums and records; pytribeam.types re-exports them
+│   └── constants.py     # OemConstants; pytribeam.constants reads shared values from it
 ├── adapters/            # NEW — one thin module per backend, same function set
 │   ├── tfs_laser.py     #   LaserControl fallback (wraps laser.py + insertable_devices)
 │   ├── edax.py          #   wraps edax/workflow.py
@@ -136,7 +138,27 @@ external_oem/
 - **The adapter is the only code that imports a vendor package's internals.**
   Vendor packages stay usable and testable on their own.
 
-## 4. Types (`src/pytribeam/types.py`)
+## 4. Types (`external_oem/core/types.py`, re-exported by `src/pytribeam/types.py`)
+
+The external OEM enums and records live in `core/types.py`, which imports no
+AutoScript. `pytribeam.types` re-exports each one, so `tbt.OxfordConfig` and
+`core.types.OxfordConfig` are the same class, and callers keep using `tbt.`.
+`RetractableDeviceState` lives there too. Its first five values are
+AutoScript's state strings (`"Busy"`, `"Error"`, `"Inserted"`, `"Other"`,
+`"Retracted"`), written out rather than read from AutoScript.
+`tests/test_types.py` checks them against AutoScript on the simulated tier.
+`GeneralSettings`, `EBSDSettings`, `EDSSettings` and `Step` stay in
+`pytribeam.types`; the Oxford and Bruker adapters name them in annotations only.
+
+### Importing without AutoScript
+
+These import on a computer without AutoScript: `core`, the `oxford`, `bruker`
+and `edax` vendor packages, and `adapters/oxford.py` and `adapters/bruker.py`.
+`tests/external_oem/test_standalone_imports.py` checks each one in a fresh
+interpreter that blocks AutoScript. Three modules still import AutoScript-bound
+pyTriBeam modules: `dispatch.py` (metric logging, collision checks, the chamber
+CCD), `edax/workflow.py` with `adapters/edax.py` (SEM imaging for camera
+saturation), and `adapters/tfs_laser.py` (LaserControl).
 
 New:
 

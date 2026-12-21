@@ -32,14 +32,14 @@ for Bruker EBSD; its state is classified against them.
 See the adapter contract in `pytribeam.external_oem.dispatch`.
 """
 
+from __future__ import annotations
+
 # Default python modules
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional
+from typing import TYPE_CHECKING, Callable, Dict, Iterator, List, Optional
 
 # Local scripts
-import pytribeam.types as tbt
-from pytribeam.constants import Constants
 from pytribeam.external_oem.bruker.config import parse_bruker_eds_config
 from pytribeam.external_oem.bruker.detector_motion import (
     BrukerDetectorMotionController,
@@ -60,9 +60,14 @@ from pytribeam.external_oem.bruker.types import (
     BrukerEDSWorkflowSettings,
     BrukerSessionSettings,
 )
+from pytribeam.external_oem.core import types as oem_types
+from pytribeam.external_oem.core.constants import OemConstants
 from pytribeam.external_oem.core.errors import ConfigurationError, DetectorError
 
-STATE = tbt.RetractableDeviceState
+if TYPE_CHECKING:  # annotations only; pytribeam.types imports AutoScript
+    import pytribeam.types as tbt
+
+STATE = oem_types.RetractableDeviceState
 
 # ----------------------------------------------------------------------
 # Fixed defaults (not configured)
@@ -121,7 +126,7 @@ _EBSD_REQUIRED_EXPORTS = (
 _EDS_POSITION_STATE = {"acquire": STATE.INSERTED, "park": STATE.RETRACTED}
 
 
-def session_settings(config: tbt.BrukerConfig) -> BrukerSessionSettings:
+def session_settings(config: oem_types.BrukerConfig) -> BrukerSessionSettings:
     """ESPRIT session settings: the configured connection plus fixed defaults."""
     return BrukerSessionSettings(
         dll_dir=str(config.dll_dir),
@@ -136,15 +141,15 @@ def session_settings(config: tbt.BrukerConfig) -> BrukerSessionSettings:
     )
 
 
-def map_wait_s(map_settings: tbt.BrukerMapSettings, floor_s: float) -> float:
+def map_wait_s(map_settings: oem_types.BrukerMapSettings, floor_s: float) -> float:
     """Longest a map of this size and dwell may take."""
     nominal_s = map_settings.width_px * map_settings.height_px * map_settings.dwell_us
     return max(floor_s, MAP_WAIT_SCALAR * nominal_s * 1e-6)
 
 
 def eds_workflow_settings(
-    config: tbt.BrukerConfig,
-    step: tbt.BrukerEDSStepSettings,
+    config: oem_types.BrukerConfig,
+    step: oem_types.BrukerEDSStepSettings,
     slice_number: Optional[int] = None,
 ) -> BrukerEDSWorkflowSettings:
     """
@@ -277,7 +282,7 @@ def _step(step_settings, technique: str):
 
 def test_connection(
     general_settings: tbt.GeneralSettings,
-    technique: tbt.ExternalTechnique,
+    technique: oem_types.ExternalTechnique,
 ) -> bool:
     """Connect (or reuse the open session) and check ESPRIT answers."""
     with _session(general_settings) as session:
@@ -341,14 +346,16 @@ def preflight_ebsd(
 # ----------------------------------------------------------------------
 
 
-def _eds_position(session, config: tbt.BrukerConfig) -> tbt.RetractableDeviceState:
+def _eds_position(
+    session, config: oem_types.BrukerConfig
+) -> oem_types.RetractableDeviceState:
     position = BrukerDetectorMotionController(session).get_eds_detector_position(
         config.detector_index
     )
     return _EDS_POSITION_STATE.get(position.position_name, STATE.INDERTERMINATE)
 
 
-def _move_eds(session, config: tbt.BrukerConfig, target: str) -> None:
+def _move_eds(session, config: oem_types.BrukerConfig, target: str) -> None:
     BrukerDetectorMotionController(session).move_eds_detector(
         BrukerDetectorMotionSettings(
             detector_index=config.detector_index,
@@ -361,7 +368,7 @@ def _move_eds(session, config: tbt.BrukerConfig, target: str) -> None:
 
 def get_eds_detector_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     """``acquire`` reads as inserted and ``park`` as retracted.
 
     ESPRIT's "acquire" can cover several physical positions, so this is a
@@ -417,7 +424,7 @@ def retract_eds_detector(
 # ----------------------------------------------------------------------
 
 
-def _camera_positions(config: tbt.BrukerConfig):
+def _camera_positions(config: oem_types.BrukerConfig):
     inserted = config.ebsd_inserted_position_mm
     retracted = config.ebsd_retracted_position_mm
     if inserted is None or retracted is None:
@@ -430,11 +437,11 @@ def _camera_positions(config: tbt.BrukerConfig):
 
 
 def ebsd_state(
-    position_mm: float, config: tbt.BrukerConfig
-) -> tbt.RetractableDeviceState:
+    position_mm: float, config: oem_types.BrukerConfig
+) -> oem_types.RetractableDeviceState:
     """Classify an EBSD camera position against the configured positions."""
     inserted, retracted = _camera_positions(config)
-    tolerance = Constants.bruker_ebsd_position_tolerance_mm
+    tolerance = OemConstants.bruker_ebsd_position_tolerance_mm
     if abs(position_mm - inserted) <= tolerance:
         return STATE.INSERTED
     if abs(position_mm - retracted) <= tolerance:
@@ -447,7 +454,7 @@ def _move_ebsd(session, target_mm: float) -> None:
         BrukerEBSDDetectorMotionSettings(
             target_position_mm=target_mm,
             speed_mm_per_s=EBSD_CAMERA_SPEED_MM_PER_S,
-            tolerance_mm=Constants.bruker_ebsd_position_tolerance_mm,
+            tolerance_mm=OemConstants.bruker_ebsd_position_tolerance_mm,
             timeout_s=DETECTOR_MOVE_TIMEOUT_S,
             poll_interval_s=POLL_INTERVAL_S,
             stable_polls=EBSD_CAMERA_STABLE_POLLS,
@@ -462,7 +469,7 @@ def _move_ebsd(session, target_mm: float) -> None:
 
 def get_ebsd_camera_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     config = general_settings.Bruker_settings
     _camera_positions(config)
     with _session(general_settings) as session, _as_detector_error():
@@ -554,7 +561,7 @@ def _require_ebsd_profile(session, profile_name: str) -> None:
         )
 
 
-def _scan_area(step: tbt.BrukerEBSDStepSettings) -> BrukerEBSDScanAreaSettings:
+def _scan_area(step: oem_types.BrukerEBSDStepSettings) -> BrukerEBSDScanAreaSettings:
     return BrukerEBSDScanAreaSettings(
         width_px=step.map.width_px,
         height_px=step.map.height_px,

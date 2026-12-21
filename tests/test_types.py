@@ -1,9 +1,11 @@
 ## python standard libraries
 
 # 3rd party libraries
+import autoscript_sdb_microscope_client.enumerations as as_enums
 import pytest
 
 # Local
+import pytribeam.external_oem.core.types as oem_types
 import pytribeam.types as tbt
 import pytribeam.utilities as ut
 
@@ -76,6 +78,20 @@ def electron_image(microscope: tbt.Microscope) -> tbt.ImageSettings:
 # -----
 # Tests
 # -----
+
+
+@pytest.mark.simulated
+@pytest.mark.parametrize("name", ["BUSY", "ERROR", "INSERTED", "OTHER", "RETRACTED"])
+def test_retractable_device_state_matches_autoscript(name):
+    """core.types writes AutoScript's state strings out; they must stay equal.
+
+    `insertable_devices` builds `tbt.RetractableDeviceState(...)` from
+    `microscope.detector.state`, so a mismatch breaks every detector state read.
+    """
+    assert tbt.RetractableDeviceState is oem_types.RetractableDeviceState
+    autoscript_value = getattr(as_enums.RetractableDeviceState, name)
+    assert tbt.RetractableDeviceState[name].value == autoscript_value
+    assert tbt.RetractableDeviceState(autoscript_value).name == name
 
 
 @pytest.mark.simulated

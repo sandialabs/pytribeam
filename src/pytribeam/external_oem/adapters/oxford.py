@@ -27,13 +27,15 @@ builds that session; tests replace it to run against the in-process simulator.
 See the adapter contract in `pytribeam.external_oem.dispatch`.
 """
 
+from __future__ import annotations
+
 # Default python modules
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, List
+from typing import TYPE_CHECKING, Callable, Iterator, List
 
 # Local scripts
-import pytribeam.types as tbt
+from pytribeam.external_oem.core import types as oem_types
 from pytribeam.external_oem.core.errors import ConfigurationError, DetectorError
 from pytribeam.external_oem.oxford.enums import (
     AcquisitionType,
@@ -47,7 +49,10 @@ from pytribeam.external_oem.oxford.errors import DataError, ScanExportError
 from pytribeam.external_oem.oxford.models import AcquisitionConfig, ProjectInfo
 from pytribeam.external_oem.oxford.session import AztecSession
 
-STATE = tbt.RetractableDeviceState
+if TYPE_CHECKING:  # annotations only; pytribeam.types imports AutoScript
+    import pytribeam.types as tbt
+
+STATE = oem_types.RetractableDeviceState
 
 _MOVING = frozenset(
     {
@@ -88,7 +93,7 @@ def _session(general_settings: tbt.GeneralSettings) -> Iterator[AztecSession]:
         yield session
 
 
-def device_state(insertion_state) -> tbt.RetractableDeviceState:
+def device_state(insertion_state) -> oem_types.RetractableDeviceState:
     """Translate an AZtec EBSD or EDS insertion state."""
     if getattr(insertion_state, "is_touching", False):
         return STATE.ERROR
@@ -99,7 +104,7 @@ def device_state(insertion_state) -> tbt.RetractableDeviceState:
     return _POSITION_STATE.get(insertion_state.state, STATE.INDERTERMINATE)
 
 
-def _step(step_settings, technique: str) -> tbt.OxfordStepSettings:
+def _step(step_settings, technique: str) -> oem_types.OxfordStepSettings:
     """The step's Oxford settings, or a clear error if it has none."""
     if step_settings.oxford is None:
         raise ConfigurationError(
@@ -114,8 +119,9 @@ def _profile(step_settings, technique: str) -> str:
     return _step(step_settings, technique).profile
 
 
-def _acquisition_type(step_settings) -> AcquisitionType:
-    if isinstance(step_settings, tbt.EBSDSettings):
+def _acquisition_type(step_settings, *, technique: str) -> AcquisitionType:
+    """Return the AZtec acquisition type of a step (`technique` is EBSD or EDS)."""
+    if technique == "EBSD":
         if step_settings.enable_eds:
             return AcquisitionType.EBSD_MAP | AcquisitionType.EDS_MAP
         return AcquisitionType.EBSD_MAP
@@ -210,12 +216,14 @@ def ensure_project(
 
 def test_connection(
     general_settings: tbt.GeneralSettings,
-    technique: tbt.ExternalTechnique,
+    technique: oem_types.ExternalTechnique,
 ) -> bool:
     """Connect, check the link answers, and check the technique's detector exists."""
     with _session(general_settings) as session:
         detector = (
-            session.ebsd if technique == tbt.ExternalTechnique.EBSD else session.eds
+            session.ebsd
+            if technique == oem_types.ExternalTechnique.EBSD
+            else session.eds
         )
         return session.ping() and bool(detector.name)
 
@@ -263,24 +271,28 @@ def preflight_eds(
 
 def get_ebsd_camera_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     with _session(general_settings) as session:
         return device_state(session.ebsd.insertion_state())
 
 
 def get_eds_detector_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     with _session(general_settings) as session:
         return device_state(session.eds.insertion_state())
 
 
-def _insert(microscope, general_settings, technique: tbt.ExternalTechnique) -> bool:
+def _insert(
+    microscope, general_settings, technique: oem_types.ExternalTechnique
+) -> bool:
     """Move a detector in. The dispatcher has checked for collisions and shows
     the chamber CCD around this call."""
     with _session(general_settings) as session:
         detector = (
-            session.ebsd if technique == tbt.ExternalTechnique.EBSD else session.eds
+            session.ebsd
+            if technique == oem_types.ExternalTechnique.EBSD
+            else session.eds
         )
         state = device_state(detector.insertion_state())
         if state == STATE.INSERTED:
@@ -299,11 +311,15 @@ def _insert(microscope, general_settings, technique: tbt.ExternalTechnique) -> b
     return True
 
 
-def _retract(microscope, general_settings, technique: tbt.ExternalTechnique) -> bool:
+def _retract(
+    microscope, general_settings, technique: oem_types.ExternalTechnique
+) -> bool:
     """Retraction is the safe direction, so it proceeds from any state."""
     with _session(general_settings) as session:
         detector = (
-            session.ebsd if technique == tbt.ExternalTechnique.EBSD else session.eds
+            session.ebsd
+            if technique == oem_types.ExternalTechnique.EBSD
+            else session.eds
         )
         if device_state(detector.insertion_state()) == STATE.RETRACTED:
             return True
@@ -316,19 +332,19 @@ def _retract(microscope, general_settings, technique: tbt.ExternalTechnique) -> 
 
 
 def insert_ebsd_camera(microscope, general_settings) -> bool:
-    return _insert(microscope, general_settings, tbt.ExternalTechnique.EBSD)
+    return _insert(microscope, general_settings, oem_types.ExternalTechnique.EBSD)
 
 
 def insert_eds_detector(microscope, general_settings) -> bool:
-    return _insert(microscope, general_settings, tbt.ExternalTechnique.EDS)
+    return _insert(microscope, general_settings, oem_types.ExternalTechnique.EDS)
 
 
 def retract_ebsd_camera(microscope, general_settings) -> bool:
-    return _retract(microscope, general_settings, tbt.ExternalTechnique.EBSD)
+    return _retract(microscope, general_settings, oem_types.ExternalTechnique.EBSD)
 
 
 def retract_eds_detector(microscope, general_settings) -> bool:
-    return _retract(microscope, general_settings, tbt.ExternalTechnique.EDS)
+    return _retract(microscope, general_settings, oem_types.ExternalTechnique.EDS)
 
 
 # ----------------------------------------------------------------------
@@ -389,7 +405,7 @@ def _status_images(acquisition_type: AcquisitionType) -> StatusImageTypes:
 
 def _map(general_settings, step_settings, slice_number, technique: str) -> bool:
     step = _step(step_settings, technique)
-    acquisition_type = _acquisition_type(step_settings)
+    acquisition_type = _acquisition_type(step_settings, technique=technique)
     name = map_name(step.run_name, slice_number)
     with _session(general_settings) as session:
         _require_ready(session, acquisition_type)
