@@ -3,7 +3,7 @@
 and :class:`pytribeam.GUI.config_ui.validator.ValidationResult`.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 import pytest
 
 from pytribeam.GUI.config_ui.validator import ConfigValidator, ValidationResult

@@ -1,12 +1,11 @@
 # tests/test_gui_editor_controller.py
 """Tests for :class:`pytribeam.GUI.config_ui.editor_controller.EditorController`."""
 
-from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import patch
 import pytest
 
 from pytribeam.GUI.config_ui.editor_controller import EditorController
-from pytribeam.GUI.config_ui.pipeline_model import StepConfig, PipelineConfig
+from pytribeam.GUI.config_ui.pipeline_model import PipelineConfig
 
 
 # ----------------------------------------------------------------------

@@ -241,7 +241,7 @@ def experiment_settings(
         log_filepath.touch()
 
     with h5py.File(log_filepath, "r+") as log:
-        if not dataset_name in log:
+        if dataset_name not in log:
             settings = log.create_dataset(
                 dataset_name,
                 (0,),
@@ -299,7 +299,7 @@ def position(
     time = current_time()
 
     with h5py.File(log_filepath, "r+") as file:
-        if not dataset_location in file:
+        if dataset_location not in file:
             position = file.create_dataset(
                 dataset_location,
                 (0,),
@@ -366,7 +366,7 @@ def laser_power(
     time = current_time()
 
     with h5py.File(log_filepath, "r+") as file:
-        if not dataset_location in file:
+        if dataset_location not in file:
             laser_power = file.create_dataset(
                 dataset_location,
                 (0,),
@@ -425,7 +425,7 @@ def specimen_current(
     time = current_time()
 
     with h5py.File(log_filepath, "r+") as file:
-        if not dataset_location in file:
+        if dataset_location not in file:
             specimen_current = file.create_dataset(
                 dataset_location,
                 (0,),
@@ -465,7 +465,7 @@ def ebsd_average_ci(
     time = current_time()
 
     with h5py.File(log_filepath, "r+") as file:
-        if not dataset_location in file:
+        if dataset_location not in file:
             avg_ci = file.create_dataset(
                 dataset_location,
                 (0,),
@@ -504,7 +504,7 @@ def ebsd_camera_saturation(
     time = current_time()
 
     with h5py.File(log_filepath, "r+") as file:
-        if not dataset_location in file:
+        if dataset_location not in file:
             cam_sat = file.create_dataset(
                 dataset_location,
                 (0,),

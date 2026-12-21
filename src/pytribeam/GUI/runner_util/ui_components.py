@@ -5,7 +5,6 @@ to build the main application window.
 """
 
 import tkinter as tk
-from pathlib import Path
 from tkinter import messagebox
 from PIL import Image, ImageTk
 

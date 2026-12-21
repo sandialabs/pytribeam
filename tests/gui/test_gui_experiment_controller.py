@@ -5,8 +5,7 @@ and :class:`pytribeam.GUI.runner_util.experiment_controller.ExperimentState`.
 
 import datetime
 import time
-from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock
 import pytest
 
 from pytribeam.GUI.runner_util.experiment_controller import (

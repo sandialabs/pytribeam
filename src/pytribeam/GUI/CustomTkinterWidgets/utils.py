@@ -5,9 +5,7 @@ Code taken from https://github.com/Aboghazala/AwesomeTkinter/
 import base64
 import math
 import platform
-import tkinter as tk
 from tkinter import ttk
-import PIL
 from PIL import Image, ImageTk, ImageColor, ImageDraw, ImageFilter
 import hashlib
 import io

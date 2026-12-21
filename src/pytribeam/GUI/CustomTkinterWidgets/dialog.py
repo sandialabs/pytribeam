@@ -17,7 +17,7 @@ def run_command(cmd):
     try:
         p = subprocess.run(shlex.split(cmd), stdout=subprocess.PIPE, check=True)
         return p.returncode, p.stdout.decode("utf-8").strip()
-    except Exception as e:
+    except Exception:
         # print(e)
         return -1, ""
 

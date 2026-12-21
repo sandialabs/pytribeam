@@ -3,7 +3,7 @@
 and related helper functions.
 """
 
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock
 import pytest
 
 from pytribeam.GUI.config_ui.microscope_interface import (

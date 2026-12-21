@@ -107,8 +107,6 @@ import sys
 from functools import singledispatch
 from pathlib import Path
 import warnings
-from typing import List
-from functools import singledispatch
 import subprocess
 
 # Autoscript included modules

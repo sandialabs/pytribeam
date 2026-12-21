@@ -741,7 +741,7 @@ def yml_format(version: float) -> tbt.YMLFormatVersion:
     - `NotImplementedError`: If the YML file version is unsupported.
     """
     supported_versions = [file.version for file in tbt.YMLFormatVersion]
-    if not version in supported_versions:
+    if version not in supported_versions:
         raise NotImplementedError(
             f'Unsupported YML file version for version "{version}". Valid formats include: {[i.value for i in tbt.YMLFormatVersion]}'
         )

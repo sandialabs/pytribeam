@@ -3,9 +3,6 @@ from pathlib import Path
 
 # 3rd party libraries
 import pytest
-from PIL import Image as pil_img
-import numpy as np
-from skimage import filters, measure
 
 # Local
 from pytribeam.constants import Conversions
@@ -211,7 +208,7 @@ def test_prepare_milling(microscope):
     assert err.type == ValueError
     assert (
         err.value.args[0]
-        == f"Invalid application file on this system, there is no patterning application with name: 'invalid'."
+        == "Invalid application file on this system, there is no patterning application with name: 'invalid'."
     )
     microscope.patterning.clear_patterns()
 

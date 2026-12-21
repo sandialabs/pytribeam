@@ -261,7 +261,6 @@ class TextRedirector:
         Args:
             text: Text to write
         """
-        import tkinter as tk
 
         # Write to log file FIRST to ensure it always happens
         # even if widget access fails

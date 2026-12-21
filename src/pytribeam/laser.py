@@ -159,7 +159,8 @@ __all__ = [
 
 # Default python modules
 import time
-import contextlib, io
+import contextlib
+import io
 import math
 from typing import Optional
 

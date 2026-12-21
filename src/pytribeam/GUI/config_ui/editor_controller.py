@@ -4,10 +4,8 @@ This module manages the state and logic for the configuration editor,
 separated from the UI presentation layer.
 """
 
-from copy import deepcopy
 from pathlib import Path
 from typing import Callable, Dict, Optional, Any, Tuple, List
-import tkinter as tk
 
 import pytribeam.GUI.config_ui.lookup as lut
 from pytribeam.GUI.config_ui.pipeline_model import PipelineConfig, StepConfig

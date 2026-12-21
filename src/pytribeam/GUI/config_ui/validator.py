@@ -10,7 +10,6 @@ from typing import List, Optional, Dict, Tuple, Union
 import pytribeam.factory as factory
 import pytribeam.types as tbt
 import pytribeam.utilities as ut
-from pytribeam.GUI.common.errors import ValidationError
 from pytribeam.GUI.config_ui.pipeline_model import PipelineConfig
 
 

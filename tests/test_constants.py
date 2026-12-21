@@ -1,5 +1,4 @@
 ## python standard libraries
-from pathlib import Path
 import math
 
 # 3rd party libraries

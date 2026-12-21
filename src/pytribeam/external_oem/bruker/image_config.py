@@ -18,7 +18,6 @@ from pytribeam.external_oem.bruker.bindings import bind_eds, bind_image_config
 from pytribeam.external_oem.bruker.ctypes_types import c_bool, c_dbl, c_u32
 from pytribeam.external_oem.bruker.session import BrukerSession
 from pytribeam.external_oem.bruker.types import (
-    BrukerFieldWidth,
     BrukerImageConfiguration,
 )
 

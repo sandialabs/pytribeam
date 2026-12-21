@@ -4,23 +4,16 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-import pytribeam.utilities as ut
-import pytribeam.types as tbt
-import pytribeam.factory as factory
-import pytribeam.laser as laser
-from pytribeam.constants import Conversions
 import pytribeam.GUI.CustomTkinterWidgets as ctk
 import pytribeam.GUI.config_ui.lookup as lut
 
 # Import refactored modules
 from pytribeam.GUI.common import AppResources
 from pytribeam.GUI.common.errors import MicroscopeConnectionError
-from pytribeam.GUI.config_ui.pipeline_model import flatten_dict, unflatten_dict
 from pytribeam.GUI.config_ui.microscope_interface import (
     MicroscopeInterface,
     format_stage_info,
 )
-from pytribeam.GUI.config_ui.validator import ConfigValidator
 from pytribeam.GUI.config_ui.editor_controller import EditorController
 from pytribeam.GUI.config_ui.parameter_tracker import ParameterTracker
 

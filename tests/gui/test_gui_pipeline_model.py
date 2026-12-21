@@ -1,5 +1,4 @@
 import pytest
-from pathlib import Path
 
 from pytribeam.GUI.config_ui.pipeline_model import (
     StepConfig,

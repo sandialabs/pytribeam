@@ -100,7 +100,7 @@ class TestLaserSettings:
         assert err.type == ValueError
         assert (
             err.value.args[0]
-            == f"Could not properly set pulse divider, requested '1000000000000000.0'"
+            == "Could not properly set pulse divider, requested '1000000000000000.0'"
         )
 
         laser.pulse_divider(1)
@@ -186,7 +186,7 @@ class TestLaserSettings:
         assert err.type == SystemError
         assert (
             err.value.args[0]
-            == f"Unable to move laser injection port objective to requested position of 4.99 +/- 1e-05 mm."
+            == "Unable to move laser injection port objective to requested position of 4.99 +/- 1e-05 mm."
         )
 
         assert laser.retract_laser_objective() == True
@@ -400,7 +400,7 @@ class TestLaserPatterning:
             laser.execute_patterning()
             captured = capsys.readouterr()
             assert captured.out == no_shutter_msg
-        except Exception as e:
+        except Exception:
             pass
 
         laser.insert_shutter(microscope=microscope)

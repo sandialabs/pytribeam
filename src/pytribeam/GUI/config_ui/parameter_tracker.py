@@ -7,7 +7,6 @@ and synchronizing them with the EditorController.
 import tkinter as tk
 from typing import Any, Callable, Dict, Optional
 
-import pytribeam.GUI.config_ui.lookup as lut
 from pytribeam.GUI.config_ui.editor_controller import EditorController
 
 
@@ -214,7 +213,7 @@ class ParameterTracker:
             # Update controller
             self.controller.update_parameter(param_path, validated_value)
 
-        except (ValueError, tk.TclError) as e:
+        except (ValueError, tk.TclError):
             # Validation failed - revert to previous value from controller
             old_value = self.controller.get_parameter(param_path)
             if old_value is not None:

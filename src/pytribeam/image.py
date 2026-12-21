@@ -901,7 +901,7 @@ def beam_voltage(
 
         if not beam_controllable:
             raise ValueError(
-                f"Unable to modify beam voltage, beam is not currently controllable."
+                "Unable to modify beam voltage, beam is not currently controllable."
             )
         print("Adjusting beam voltage...")
         selected_beam.high_voltage.value = voltage_kv * cs.Conversions.KV_TO_V

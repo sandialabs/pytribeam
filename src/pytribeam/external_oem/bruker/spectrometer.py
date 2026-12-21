@@ -18,7 +18,6 @@ from pytribeam.external_oem.bruker.bindings import bind_spectrometer
 from pytribeam.external_oem.bruker.ctypes_types import (
     TRTDetectorRanges,
     TRTSpectrometerStatus,
-    c_i32,
     c_u32,
 )
 from pytribeam.external_oem.bruker.session import BrukerSession

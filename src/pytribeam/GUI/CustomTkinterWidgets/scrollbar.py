@@ -2,7 +2,6 @@
 Code taken from https://github.com/Aboghazala/AwesomeTkinter/
 """
 
-import tkinter as tk
 from tkinter import ttk
 from .utils import *
 

@@ -1,22 +1,17 @@
 import sys
 import shutil
-import time
-import datetime
 import os
 import tkinter as tk
-from tkinter import ttk
 from tkinter import filedialog
 from tkinter import messagebox
 from pathlib import Path
-from PIL import Image, ImageTk
 import contextlib
-import traceback
 
 # pytribeam imports
 from pytribeam import __version__
 import pytribeam.GUI.CustomTkinterWidgets as ctk
 from pytribeam.GUI.config_ui.App import Configurator
-from pytribeam import workflow, stage, utilities, log, laser, insertable_devices
+from pytribeam import workflow, utilities, laser
 from pytribeam import factory
 import pytribeam.types as tbt
 
@@ -27,7 +22,6 @@ from pytribeam.GUI.common import (
     StoppableThread,
     TextRedirector,
 )
-from pytribeam.GUI.common.threading_utils import generate_escape_keypress
 from pytribeam.GUI.runner_util import ExperimentController, ExperimentState
 from pytribeam.GUI.runner_util.ui_components import (
     ControlPanel,
@@ -442,7 +436,7 @@ class MainApplication(tk.Tk):
                         self.update()
                     except tk.TclError:
                         return
-                    except Exception as e:
+                    except Exception:
                         break
                 if out_dict["error"]:
                     raise Exception(out_dict["error"])
