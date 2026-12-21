@@ -30,6 +30,7 @@ See the adapter contract in `pytribeam.external_oem.dispatch`.
 from __future__ import annotations
 
 # Default python modules
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Iterator, List
@@ -245,7 +246,27 @@ def preflight_ebsd(
         if any(settings.enable_eds for settings in step_settings):
             _require_eds_cold(session)
         ensure_project(session, general_settings)
+    _patterns_check_notice(general_settings)
     return True
+
+
+def _patterns_check_notice(general_settings: tbt.GeneralSettings) -> bool:
+    """Say once when the `.ebsp` files cannot be checked from this PC.
+
+    The AZtec project folder is on the AZtec PC. When this PC cannot see it,
+    a map with pattern saving off is not detected, so the operator must check
+    the EBSD profiles. Returns True when the folder is visible.
+    """
+    folder, name, _ = _project_location(general_settings)
+    project_dir = os.path.join(folder, name)
+    if os.path.isdir(project_dir):
+        return True
+    print(
+        f"\tThe AZtec project folder {project_dir} is not visible from this PC, "
+        "so pyTriBeam cannot check that each EBSD map saved its .ebsp pattern "
+        "file. Confirm 'save patterns' in each EBSD profile."
+    )
+    return False
 
 
 def preflight_eds(
@@ -436,27 +457,43 @@ def _map(
 def map_result(*, name: str, result) -> oem_types.MapResult:
     """Translate an `AztecSession.scan` result into a `MapResult`.
 
-    AZtec reports no scalar quality metrics through the plugin API, so
-    `metrics` is empty. Paths are as the AZtec PC sees them.
+    Everything here comes from AZtec over the plugin API, so the result is the
+    same whichever PC runs pyTriBeam. The exported files are on the AZtec PC,
+    which may not be this one, so their contents are never read here. The
+    plugin API reports no scalar quality metrics, so `metrics` is empty. Paths
+    are as the AZtec PC sees them.
+
+    `messages` holds, in order: the acquisition's message and error, a note if
+    a map id was recovered from the AZtec data tree, each export's message,
+    and a note for each EBSD export whose `.ebsp` was checked and is missing.
     """
     acquisition = result.acquisition
-    messages = [acquisition.message] if acquisition.message else []
+    messages = []
+    if acquisition.message:
+        messages.append(acquisition.message)
+    if acquisition.error and acquisition.error != acquisition.message:
+        messages.append(f"acquisition error: {acquisition.error}")
+    if acquisition.ids_from_tree:
+        messages.append(
+            "AZtec's acquisition status had no map id; it was recovered from "
+            "the AZtec data tree"
+        )
     files = []
     for exported in result.files:
         files.append(exported.scan)
         if exported.patterns:
             files.append(exported.patterns)
+        export = exported.export
+        if export is not None and export.message:
+            messages.append(f"{exported.technique.upper()} export: {export.message}")
         if exported.technique == "ebsd" and exported.patterns_present is False:
             messages.append(
                 "no .ebsp pattern file next to the export; pattern saving is an "
                 "AZtec profile setting"
             )
-    duration_s = None
-    if acquisition.started_at is not None and acquisition.finished_at is not None:
-        duration_s = acquisition.finished_at - acquisition.started_at
     return oem_types.MapResult(
         name=name,
-        duration_s=duration_s,
+        duration_s=acquisition.duration_s,
         files=tuple(files),
         messages=tuple(messages),
     )

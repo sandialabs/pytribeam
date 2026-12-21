@@ -68,7 +68,7 @@ each name it has a dataset for and warns about any other.
 | Backend | `metrics` | `files` | other |
 |---|---|---|---|
 | EDAX | `AVERAGE_CI` (EBSD) | none (EDAX stores maps under its tag) | `duration_s`, `predicted_duration_s` |
-| Oxford | none | `.h5oina` exports and `.ebsp` patterns | `duration_s`; a message when an EBSD export has no `.ebsp` |
+| Oxford | none | `.h5oina` exports and `.ebsp` patterns | `duration_s`; AZtec's acquisition and export messages; a message when an EBSD export was checked and has no `.ebsp` |
 | Bruker | none | `.bcf` and `.bmp` | a message when the `.bcf` is missing |
 | LaserControl | none | none | |
 
@@ -298,6 +298,20 @@ LaserControl.
   the profile; AZtecCrystal pairs them. Status images are requested so AZtec
   reports the map ids the export needs. A failed export stops the experiment
   (the map stays in the AZtec project).
+- **Any PC can run pyTriBeam.** The AZtec PC holds the data, and it may be a
+  different PC from the one running pyTriBeam. `MapResult` comes only from
+  what AZtec reports over the plugin API: the acquisition's message, error and
+  duration, a note when a map id was recovered from the data tree, and each
+  export's message. The adapter never reads the exported files. The plugin
+  API reports no quality metrics, so `metrics` is empty.
+- **Pattern files are checked only when visible.** When this PC can see the
+  project folder, the wrapper checks each `.ebsp` and the result notes a
+  missing one. When it cannot, EBSD preflight prints one notice to confirm
+  "save patterns" in each EBSD profile.
+- **Export contents are AZtec's choice.** `ExportToH5OINA(id, type, path)`
+  takes no options. Whether an EBSD `.h5oina` holds processed patterns, and
+  whether an EDS `.h5oina` holds the per-pixel spectra, depends on AZtec's
+  export settings. Neither is verified on real AZtec yet.
 - **States:** a touching or faulted detector reads `ERROR`; moving reads
   `BUSY`; auto-retracted reads `RETRACTED`.
 

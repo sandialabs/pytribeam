@@ -5,6 +5,7 @@ including detector motion, cooling, profiles, acquisitions and faults.
 """
 
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ pytest.importorskip("autoscript_sdb_microscope_client")
 
 import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
+from pytribeam.external_oem.core import types as oem_types  # noqa: E402
 from pytribeam.external_oem.adapters import oxford as oxford_adapter  # noqa: E402
 from pytribeam.external_oem.core.errors import (  # noqa: E402
     ConfigurationError,
@@ -23,7 +25,13 @@ from pytribeam.external_oem.oxford.enums import (  # noqa: E402
     InsertionActivity,
     InsertionPositionState,
 )
-from pytribeam.external_oem.oxford.models import EdInsertionState  # noqa: E402
+from pytribeam.external_oem.oxford.models import (  # noqa: E402
+    AcquisitionResult,
+    EdInsertionState,
+    ExportResult,
+    ScanFiles,
+    ScanResult,
+)
 from pytribeam.external_oem.oxford.session import AztecSession  # noqa: E402
 from pytribeam.external_oem.oxford import enums as E  # noqa: E402
 from pytribeam.external_oem.oxford.simulator import Simulator  # noqa: E402
@@ -279,6 +287,20 @@ class TestPreflight:
         with pytest.raises(DetectorError, match="not COLD"):
             oxford_adapter.preflight_ebsd(SETTINGS, [ebsd_settings(enable_eds=True)])
 
+    def test_ebsd_notes_once_when_patterns_cannot_be_checked(self, sim, capsys):
+        """SETTINGS' project folder is on the AZtec PC, not visible from here."""
+        assert oxford_adapter.preflight_ebsd(SETTINGS, [ebsd_settings()])
+        assert capsys.readouterr().out.count("cannot check that each EBSD map") == 1
+
+    def test_no_note_when_the_project_folder_is_visible(self, sim, tmp_path, capsys):
+        (tmp_path / "sample_A").mkdir()
+        settings = SETTINGS._replace(
+            Oxford_settings=SETTINGS.Oxford_settings._replace(project_folder=tmp_path)
+        )
+
+        assert oxford_adapter.preflight_ebsd(settings, [ebsd_settings()])
+        assert "cannot check" not in capsys.readouterr().out
+
     def test_preflight_does_not_need_the_detector_inserted(self, sim):
         """AZtec only reports ready once inserted, so preflight can't require it."""
         assert oxford_adapter.preflight_ebsd(SETTINGS, [ebsd_settings()])
@@ -384,6 +406,55 @@ class TestMaps:
         assert [Path(_slashes(path)).name for path in result.files] == [name]
         assert result.metrics == {}
         assert result.duration_s >= 0
+
+    @staticmethod
+    def scan_result(*, acquisition=None, patterns_present=None, export_message=None):
+        """An `AztecSession.scan` result for one EBSD map, built by hand."""
+        acquisition = acquisition or AcquisitionResult(
+            state=E.AcquisitionState.COMPLETED, started_at=100.0, finished_at=130.5
+        )
+        files = ScanFiles(
+            map_id=uuid.UUID(int=1),
+            scan="D:/p/data/m.h5oina",
+            patterns="D:/p/data/m.ebsp",
+            patterns_present=patterns_present,
+            export=ExportResult(state=E.ExportState.COMPLETED, message=export_message),
+        )
+        return ScanResult(description="m", acquisition=acquisition, files=[files])
+
+    def test_result_from_a_remote_aztec_pc_has_no_file_checks(self):
+        """From a PC that cannot see the AZtec data folder, `.ebsp` presence is
+        unknown (None): no per-slice note, and nothing is read from the files."""
+        result = oxford_adapter.map_result(name="m", result=self.scan_result())
+
+        assert result == oem_types.MapResult(
+            name="m",
+            duration_s=30.5,
+            files=("D:/p/data/m.h5oina", "D:/p/data/m.ebsp"),
+        )
+
+    def test_result_carries_every_aztec_message(self):
+        acquisition = AcquisitionResult(
+            state=E.AcquisitionState.COMPLETED,
+            message="done",
+            error="drift warning",
+            ids_from_tree=True,
+        )
+        result = oxford_adapter.map_result(
+            name="m",
+            result=self.scan_result(
+                acquisition=acquisition,
+                patterns_present=False,
+                export_message="1 field skipped",
+            ),
+        )
+
+        assert result.duration_s is None
+        assert len(result.messages) == 5
+        assert result.messages[:2] == ("done", "acquisition error: drift warning")
+        assert "recovered from the AZtec data tree" in result.messages[2]
+        assert result.messages[3] == "EBSD export: 1 field skipped"
+        assert "no .ebsp pattern file" in result.messages[4]
 
     def test_ebsd_with_concurrent_eds_exports_both_maps(self, sim):
         sim.ebsd_includes_eds = True
