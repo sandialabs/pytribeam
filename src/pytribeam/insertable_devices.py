@@ -257,7 +257,7 @@ def set_external_detector_states(source: Optional[ExternalStateSource]) -> None:
     Register where collision checks get the external EBSD/EDS detector states.
 
     The external OEM dispatcher registers a source for each experiment
-    (`pytribeam.external_oem.dispatch.use_for_collision_checks`), so collision
+    (`pytribeam.external_devices.use_for_collision_checks`), so collision
     checks ask the vendor that actually controls each detector. Pass None to go
     back to LaserControl.
 
@@ -641,7 +641,7 @@ def retract_all_devices(
 
     This function is retained as a backward-compatible wrapper. New workflow code
     should call retract_all_microscope_insertable_detectors() for microscope
-    detector safety and use pytribeam.external_oem.dispatch for external
+    detector safety and use pytribeam.external_devices for external
     OEM EBSD/EDS detector control.
 
     Parameters
@@ -670,7 +670,7 @@ def retract_all_devices(
     None
     """
     if general_settings is not None:
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
 
         # The external detectors are retracted even if the microscope's own
         # cannot be (for example, the client disconnected after an error).

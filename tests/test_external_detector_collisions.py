@@ -137,7 +137,7 @@ class TestInsertingAnExternalDetector:
 class TestRetractAllDevices:
     @pytest.fixture
     def recorded(self, monkeypatch):
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
 
         calls = []
         monkeypatch.setattr(
@@ -189,7 +189,7 @@ class TestDeviceStatus:
         return general_settings(ebsd_oem, eds_oem, **blocks)
 
     def test_configured_detectors_come_from_the_dispatcher(self, monkeypatch):
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
         import pytribeam.laser as laser
 
         settings = self.settings(
@@ -238,7 +238,7 @@ class TestDeviceStatus:
         ],
     )
     def test_each_backend_is_named(self, monkeypatch, oem, blocks, label):
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
         import pytribeam.laser as laser
 
         monkeypatch.setattr(laser, "laser_connected", lambda: False)
@@ -285,7 +285,7 @@ def test_every_backend_has_a_label():
 
 class TestStageGuard:
     def test_step_start_refuses_to_move_past_an_inserted_detector(self, monkeypatch):
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
         import pytribeam.stage as stage
         from pytribeam.external_oem.core.errors import DetectorError
 
@@ -374,7 +374,7 @@ class TestRetractionWithoutTheMicroscope:
     def test_external_detectors_are_retracted_when_the_microscope_part_fails(
         self, monkeypatch
     ):
-        import pytribeam.external_oem.dispatch as external_devices
+        import pytribeam.external_devices as external_devices
 
         retracted = []
 

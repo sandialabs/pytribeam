@@ -267,14 +267,20 @@ from typing import Mapping
 # Local scripts
 # AutoScript-free external OEM types, re-exported so `tbt.X` is the same class.
 from pytribeam.external_oem.core.types import (  # noqa: F401
+    AVERAGE_CI,
+    CAMERA_SATURATION,
     BrukerConfig,
     BrukerConnectionMode,
     BrukerEBSDStepSettings,
     BrukerEDSStepSettings,
     BrukerMapSettings,
+    EDAXConfig,
+    EdaxEDSStepSettings,
     ExternalBackend,
     ExternalDeviceOEM,
     ExternalTechnique,
+    MapResult,
+    MapStatus,
     OxfordConfig,
     OxfordStepSettings,
     RetractableDeviceState,
@@ -831,22 +837,6 @@ class ProtectiveShutterMode(as_enums.ProtectiveShutterMode):
     """
 
     pass
-
-
-class MapStatus(Enum):
-    """
-    Map status for EBSD or EDS.
-
-    ## Attributes
-
-    - `ACTIVE` (`str`): Active map status.
-    - `IDLE` (`str`): Idle map status.
-    - `ERROR` (`str`): Error map status.
-    """
-
-    ACTIVE = "Active"
-    IDLE = "Idle"
-    ERROR = "Error"
 
 
 class Microscope(SdbMicroscopeClient):
@@ -1458,14 +1448,6 @@ class ElectronBeam(Beam):
     device: Device = Device.ELECTRON_BEAM
 
 
-class EDAXConfig(NamedTuple):
-    """General configuration for EDAX"""
-
-    save_directory: Path  # on EDAX computer
-    project_name: str
-    connection: MicroscopeConnection = None
-
-
 class GeneralSettings(NamedTuple):
     """
     General settings object.
@@ -1852,22 +1834,6 @@ class EBSDScanBox(NamedTuple):
     x_size_um: float
     y_size_um: float
     step_size_um: float
-
-
-class EdaxEDSStepSettings(NamedTuple):
-    """
-    EDAX settings for one EDS step. Unset fields leave APEX's value in place.
-
-    ## Attributes
-
-    - `resolution` (`str, optional`): Map size preset, e.g. `"512x400"`.
-    - `num_frames` (`int, optional`): Number of frames in the map.
-    - `dwell_us` (`float, optional`): Dwell time per point in microseconds.
-    """
-
-    resolution: str = None
-    num_frames: int = None
-    dwell_us: float = None
 
 
 class EBSDSettings(NamedTuple):

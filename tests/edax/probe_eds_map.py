@@ -54,7 +54,7 @@ from pytribeam.external_oem.edax.types import (  # noqa: E402
     EdaxProjectInfo,
 )
 
-# Same as Constants.EDAX_GUID; not imported, so this runs without AutoScript.
+# Same as OemConstants.EDAX_GUID (external_oem.core.constants).
 PROJECT = EdaxProjectInfo(
     guid="7b093500-6e8e-4657-bf45-03bc05ce8a32", name="pytribeam_eds_probe"
 )

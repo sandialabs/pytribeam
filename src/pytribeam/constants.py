@@ -330,18 +330,10 @@ class Constants(NamedTuple):
     }
 
     # Mapping (EBSD/EDS) constants
-    min_map_time_s = 30
+    min_map_time_s = OemConstants.min_map_time_s
     specimen_current_hfw_mm = 1.0e-3
     specimen_current_delay_s = 2.0
-    ebsd_camera_saturation_hfw_mm = 1.0e-3
-    ebsd_camera_saturation_delay_s = 2.0
-    # If a scan is supposed to take 1 minute, throw an error if it hasn't finished in edax_timeout_scalar * 1 minute
-    edax_timeout_scalar = 3
-    edax_map_start_delay_s = 10.0
-    edax_map_status_interval_s = 10.0
-    # APEX identifies elements before an EDS map scans, which can take minutes
-    edax_eds_map_start_timeout_s = 600.0
-    EDAX_GUID = "7b093500-6e8e-4657-bf45-03bc05ce8a32"
+    # EDAX map timing and project GUID: see external_oem.core.constants.
 
     # Test suite constants
     test_hardware_movement = True

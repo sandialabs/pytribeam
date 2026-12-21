@@ -6,30 +6,71 @@
 > are recorded in section 8.
 
 pyTriBeam drives EBSD and EDS detectors from three external OEMs: EDAX, Oxford
-and Bruker. Experiment code calls only `pytribeam.external_oem.dispatch`. The
-dispatcher chooses a *backend* and forwards each generic call, such as
-`map_ebsd(...)`, to that backend's API.
+and Bruker. `pytribeam.external_oem` is a standalone package: no module in it
+imports AutoScript or an AutoScript-bound pyTriBeam module, and pyTriBeam calls
+it, never the reverse. Its entry point, `external_oem.dispatch`, chooses a
+*backend* and forwards each generic call, such as `map_ebsd(...)`, to that
+backend's API.
+
+pyTriBeam's side is `pytribeam.external_devices`, which experiment code calls.
+It does the microscope work around each dispatcher call. For one EBSD or EDS
+step the order is:
+
+1. collision check for the detector (`insertable_devices.detectors_will_collide`);
+2. insert under the live chamber CCD;
+3. map: the dispatcher returns a `MapResult`, and no detector moves;
+4. log the result's metrics to the experiment HDF5, and print its files and
+   messages;
+5. retract under the live chamber CCD.
+
+A map that fails raises; the experiment's abort path then retracts every
+external detector (`external_devices.retract_all_external_devices`).
 
 ---
 
-## 1. Public API (`dispatch.py`)
+## 1. Public API
 
-The public API uses the names listed in the `dispatch.py` docstring, and only
-those names. Existing callers (`workflow.py`, `factory.py`) are updated in the
-same change, with no compatibility aliases.
+### `external_oem.dispatch` (no AutoScript)
 
 | Function | Signature (sketch) | Returns |
 |---|---|---|
 | `test_connection` | `(general_settings, technique)` | `bool` (raises `DetectorError` with the reason) |
-| `preflight_ebsd` / `preflight_eds` | `(general_settings, steps)` | `bool` — see "Preflight" below |
-| `get_ebsd_camera_state` / `get_eds_detector_state` | `(general_settings)` | `tbt.RetractableDeviceState` |
-| `insert_ebsd_camera` / `insert_eds_detector` | `(microscope, general_settings)` | `bool` |
-| `retract_ebsd_camera` / `retract_eds_detector` | `(microscope, general_settings)` | `bool` |
-| `set_ebsd_parameters` | `(general_settings, step_settings: tbt.EBSDSettings)` | `bool` |
-| `set_eds_parameters` | `(general_settings, step_settings: tbt.EDSSettings)` | `bool` |
-| `map_ebsd` | `(general_settings, step_settings, slice_number, step)` | `bool` |
-| `map_eds` | `(general_settings, step_settings, slice_number, step)` | `bool` |
-| `retract_all_external_devices` | `(microscope, general_settings)` | `bool` — composite of the two retracts. It is not in the docstring list, but `workflow.py` needs it at experiment end and on abort. |
+| `preflight_ebsd` / `preflight_eds` | `(general_settings, step_settings)` | `bool` — see "Preflight" below |
+| `get_ebsd_camera_state` / `get_eds_detector_state` | `(general_settings)` | `RetractableDeviceState` |
+| `insert_ebsd_camera` / `insert_eds_detector` | `(microscope, general_settings)` | `bool`; no collision check, no CCD |
+| `retract_ebsd_camera` / `retract_eds_detector` | `(microscope, general_settings)` | `bool`; no CCD |
+| `set_ebsd_parameters` / `set_eds_parameters` | `(general_settings, step_settings)` | `bool` |
+| `map_ebsd` / `map_eds` | `(general_settings, step_settings, slice_number)` | `MapResult` |
+| `resolve_backend`, `backend`, `adapter` | | backend selection (section 2) |
+
+`microscope` is passed through untouched; no adapter uses it today.
+`preflight_*` takes the operation settings of the technique's steps.
+
+### `pytribeam.external_devices` (pyTriBeam side, keyword arguments)
+
+| Function | What it adds to the dispatcher |
+|---|---|
+| `preflight_ebsd` / `preflight_eds` `(general_settings, steps)` | picks the technique's steps out of the experiment |
+| `insert_ebsd_camera` / `insert_eds_detector` | collision check, then the move under the chamber CCD |
+| `retract_ebsd_camera` / `retract_eds_detector` | the move under the chamber CCD (`required=False`) |
+| `retract_all_external_devices` | both retracts, every one attempted before failures are raised |
+| `map_ebsd` / `map_eds` `(general_settings, step_settings, slice_number, step)` | step-type check; logs the `MapResult` |
+| `external_detector_states`, `use_for_collision_checks`, `check_safe_for_stage_motion` | collision and stage-motion checks |
+
+### `MapResult` (`core/types.py`)
+
+`name`, `metrics` (`{metric name: value}`), `duration_s`,
+`predicted_duration_s`, `files` (paths on the vendor PC) and `messages`. A
+failed map raises `DetectorError` instead of returning, so there is no success
+flag. Metric names are `CAMERA_SATURATION` and `AVERAGE_CI`; pyTriBeam logs
+each name it has a dataset for and warns about any other.
+
+| Backend | `metrics` | `files` | other |
+|---|---|---|---|
+| EDAX | `AVERAGE_CI` (EBSD) | none (EDAX stores maps under its tag) | `duration_s`, `predicted_duration_s` |
+| Oxford | none | `.h5oina` exports and `.ebsp` patterns | `duration_s`; a message when an EBSD export has no `.ebsp` |
+| Bruker | none | `.bcf` and `.bmp` | a message when the `.bcf` is missing |
+| LaserControl | none | none | |
 
 Rules every backend follows:
 
@@ -43,10 +84,11 @@ Rules every backend follows:
 - **Parameters for vendors that can't set them**: `set_*_parameters` checks
   the current state and raises `ConfigurationError` that tells the operator
   what to change in the vendor GUI.
-- **Metrics** such as camera saturation and average CI are reported through an
-  `on_metric(name, value)` callback, which the dispatcher logs to the
-  experiment HDF5. This keeps the existing EDAX behaviour and is open to other
-  vendors.
+- **Metrics** such as average CI come back in the map's `MapResult`;
+  `external_devices` logs them to the experiment HDF5.
+- **Maps never move a detector.** EDAX EBSD maps used to retract the camera at
+  the end of the map; they now leave it in (`EbsdMapPlan.retract_after=False`),
+  and pyTriBeam retracts it under the CCD.
 - **Connections** are opened and closed inside each call with a context
   manager. This is the EDAX pattern, and it means a crash can never leave the
   vendor service with a request still outstanding. A fresh session per call is
@@ -99,40 +141,39 @@ today. Having different OEMs for EBSD and EDS stays forbidden, as
 
 ```
 external_oem/
-├── dispatch.py          # public API: resolve backend, forward, log metrics
+├── dispatch.py          # public API: resolve backend, forward, return MapResult
 ├── core/                # imports no AutoScript
 │   ├── vendor.py        # (existing) DetectorVendor enum
 │   ├── errors.py        # (existing) DetectorError, APICallError, ConfigurationError
 │   ├── types.py         # external OEM enums and records; pytribeam.types re-exports them
 │   └── constants.py     # OemConstants; pytribeam.constants reads shared values from it
-├── adapters/            # NEW — one thin module per backend, same function set
-│   ├── tfs_laser.py     #   LaserControl fallback (wraps laser.py + insertable_devices)
+├── adapters/            # one thin module per backend, same function set
 │   ├── edax.py          #   wraps edax/workflow.py
 │   ├── oxford.py        #   wraps oxford.AztecSession
-│   └── bruker.py        #   wraps bruker session / eds / ebsd / detector_motion
+│   ├── bruker.py        #   wraps bruker session / eds / ebsd / detector_motion
+│   └── tfs_laser.py     #   calls ThermoFisher LaserControl (Laser.PythonControl)
 ├── edax/                # (existing) vendor wrapper — minimal changes
 ├── oxford/              # (existing) vendor wrapper — minimal changes
 └── bruker/              # (existing) vendor wrapper — changes to drop the second YAML
+
+src/pytribeam/           # pyTriBeam side (AutoScript)
+└── external_devices.py  # collision check, chamber CCD, stage check, metric logging
 ```
 
-- **Adapters are plain modules, not classes.** Each one exposes the public
-  API's function names, minus the composite `retract_all_external_devices`.
-  The full contract is in the comment block at the top of `dispatch.py`. The
-  dispatcher looks up the `tbt.ExternalBackend` in `ADAPTER_MODULES` and
-  imports that module lazily, so selecting Oxford never imports Bruker's
-  ctypes code or EDAX's sockets.
+- **Adapters are plain modules, not classes.** Each one exposes the
+  dispatcher's function names. The full contract is in the comment block at
+  the top of `dispatch.py`. The dispatcher looks up the `ExternalBackend` in
+  `ADAPTER_MODULES` and imports that module lazily, so selecting Oxford never
+  imports Bruker's ctypes code or EDAX's sockets.
 - **The dispatcher owns the generic sequencing**: preflight's connection test,
-  state check and per-step parameter calls; applying parameters before each
-  map; logging metrics; and attempting every retraction in
-  `retract_all_external_devices` before reporting failures. Adapters own only
-  what differs by vendor.
-- **Motion safety is the dispatcher's job**, enforced in one place for every
-  backend: a collision check before every insert, and the live chamber CCD
-  (`insertable_devices.ccd_live_view`) around every insert and retract. Adapter
-  motion functions only move the detector, refusing unsafe vendor states (an
-  unknown slide position, a running map). The LaserControl and EDAX EDS paths
-  also show the CCD themselves; nesting is harmless. See "Integration with
-  the rest of pyTriBeam" below.
+  state check and per-step parameter calls, and applying parameters before
+  each map. Adapters own only what differs by vendor.
+- **Motion safety is pyTriBeam's job** (`pytribeam.external_devices`),
+  enforced in one place for every backend: a collision check before every
+  insert, and the live chamber CCD (`insertable_devices.ccd_live_view`) around
+  every insert and retract. Adapter motion functions only move the detector,
+  refusing unsafe vendor states (an unknown slide position, a running map).
+  See "Integration with the rest of pyTriBeam" below.
 - **Adapters are the only translation layer.** pyTriBeam types go in and
   pyTriBeam types come out. Vendor packages keep their own types.
 - **The adapter is the only code that imports a vendor package's internals.**
@@ -148,17 +189,19 @@ AutoScript's state strings (`"Busy"`, `"Error"`, `"Inserted"`, `"Other"`,
 `"Retracted"`), written out rather than read from AutoScript.
 `tests/test_types.py` checks them against AutoScript on the simulated tier.
 `GeneralSettings`, `EBSDSettings`, `EDSSettings` and `Step` stay in
-`pytribeam.types`; the Oxford and Bruker adapters name them in annotations only.
+`pytribeam.types`; the dispatcher and adapters name them in annotations only.
 
 ### Importing without AutoScript
 
-These import on a computer without AutoScript: `core`, the `oxford`, `bruker`
-and `edax` vendor packages, and `adapters/oxford.py` and `adapters/bruker.py`.
+Every module in `external_oem` imports on a computer without AutoScript:
+`core`, `dispatch`, the three native adapters, and the `oxford`, `bruker` and
+`edax` vendor packages (including `edax/workflow.py`).
 `tests/external_oem/test_standalone_imports.py` checks each one in a fresh
-interpreter that blocks AutoScript. Three modules still import AutoScript-bound
-pyTriBeam modules: `dispatch.py` (metric logging, collision checks, the chamber
-CCD), `edax/workflow.py` with `adapters/edax.py` (SEM imaging for camera
-saturation), and `adapters/tfs_laser.py` (LaserControl).
+interpreter that blocks AutoScript, and checks that none loads
+`pytribeam.types`, `constants`, `log`, `insertable_devices`, `image` or
+`laser`. Annotations that name pyTriBeam records (`tbt.GeneralSettings`,
+`tbt.EBSDSettings`) are imported under `TYPE_CHECKING` only. The adapters read
+those records by attribute, so any object with the same fields works.
 
 New:
 
@@ -213,8 +256,19 @@ LaserControl.
   pattern and spectra settings (`mapping.ebsd_map_params`). EDS steps' optional
   `edax_settings` (resolution preset, frames, dwell) are applied by
   `set_eds_parameters` and passed to the map; blank fields keep APEX's.
-- **The EBSD map still retracts the camera itself** when it finishes, as proven
-  on hardware; the dispatcher's later retract then does nothing.
+- **The EBSD map leaves the camera inserted** (`retract_after=False`), and
+  pyTriBeam retracts it under the CCD. Until this change the map retracted the
+  camera itself, which was proven on hardware; the new order is not yet run on
+  hardware.
+- **No camera saturation.** The reading needs the beam on the sample, which
+  was set up through AutoScript (ETD, small field width, scan). Until the IPAPI
+  is shown to place the beam and turn emission on, EDAX maps report average CI
+  only. A TODO in `edax/workflow.map_ebsd` marks where to add the reading;
+  `mapping.run_ebsd_map` already takes a `measure_saturation` callable and
+  reports it as `CAMERA_SATURATION`, which pyTriBeam logs.
+- **EDS motion** (`edax/workflow.insert_eds_detector`) keeps its own refusals
+  (a running map, an unreadable position); its collision check and CCD view
+  moved to `external_devices`.
 - **Preflight** also checks the EDS detector reports ready, for EDS steps and
   for EBSD steps with concurrent EDS.
 
@@ -287,21 +341,48 @@ LaserControl.
   and related scripts) stays in place, documented as deprecated.
 
 ### TFS LaserControl fallback (`TFS_LASER`, `adapters/tfs_laser.py`)
-- Wraps the existing `laser.map_ebsd()` / `laser.map_eds()` and
-  `insertable_devices.{connect,insert,retract}_{EBSD,EDS}`, which already check
-  for collisions and show the CCD.
+- Calls `Laser.PythonControl` directly. That package imports `time`,
+  `requests` and `json`, and no AutoScript. It is installed only on the
+  microscope PC; without it the adapter still imports, and every call raises
+  `DetectorError`.
+- Keeps the motion and map logic that `laser.py` and `insertable_devices.py`
+  used: the EBSD insert repeats every 4 s for up to 180 s (Oxford cameras need
+  two insert calls); the EBSD retract waits up to 300 s for the map to end and
+  needs 3 idle reads 3 s apart; a map that returns in under 30 s
+  (`min_map_time_s`) is an error. The timings are in `OemConstants`.
+- Like every adapter, it only moves; `pytribeam.external_devices` adds the
+  collision check and the CCD.
+- `PythonControl` returns `''` for a non-200 reply instead of raising. The
+  adapter treats `''` or any unknown status text as a `DetectorError`, and a
+  dropped HTTP link (`requests` raises an `OSError`) as one too.
+- `*_StartMap` returns at once, without mapping, when the expected duration
+  reads 0.0. The adapter checks the duration first and refuses the map. It
+  stores the expected duration (minutes × 60) as
+  `MapResult.predicted_duration_s`.
+- **Hang risk, unverified on hardware:** `PythonControl`'s insert, retract and
+  start-map calls wait in loops with no timeout. A detector that never reaches
+  the target state blocks the run.
 - **Parameters:** LaserControl can't set them. Preflight prints that once;
   `set_*_parameters` accepts every step.
 - **Preflight** checks the vendor software's mapping status is idle.
-- LaserControl's `SystemError` / `ConnectionError` (and a too-fast map's
-  `ValueError`) are re-raised as `DetectorError`.
+- An unreachable LaserControl, a detector in error, a busy map, a failed
+  move and a too-fast map raise `DetectorError`. Other exceptions from
+  LaserControl pass through unchanged.
 
 ## 6. Tests and markers
 
 ### Test files
-- `tests/test_external_oem_dispatch.py` (rewritten): backend resolution and
-  forwarding, using fake adapters that record calls. Needs AutoScript only
-  because `pytribeam.types` does (kept as `importorskip`).
+- `tests/test_external_oem_dispatch.py`: backend resolution, forwarding and
+  preflight sequencing, using fake adapters that record calls
+  (`tests/external_oem/dispatch_fakes.py`). The fakes build `pytribeam.types`
+  records, so the file needs AutoScript (`importorskip`).
+- `tests/test_external_devices.py`: the pyTriBeam side, on the same fakes:
+  collision check and CCD around every move, the stage-motion check,
+  retract-all, preflight step filtering, and logging each `MapResult`.
+- `tests/external_oem/test_standalone_imports.py` (detached): every
+  `external_oem` module imports with AutoScript blocked.
+- `tests/external_oem/test_adapter_tfs_laser.py` (detached): the LaserControl
+  adapter against a fake `Laser.PythonControl` on a fake clock.
 - `tests/test_external_oem_settings.py`: vendor settings blocks, their
   validation, and `resolve_backend`.
 - `tests/external_oem/test_adapter_contract.py`: every adapter implements the
@@ -311,9 +392,6 @@ LaserControl.
   - **Oxford** runs end to end against `oxford.simulator.Simulator`, including
     touch, fault, refused-connection and failed-acquisition paths.
   - **EDAX** and **Bruker** use fake clients/controllers.
-  - **LaserControl** replaces the LaserControl functions with recorders, plus
-    read-only hardware checks (`laser_hardware` + `edax_hardware` /
-    `oxford_hardware`).
 - `tests/edax/hardware/test_edax_adapter_hardware.py`: read-only EDAX adapter
   checks against a live IPAPI (`edax_hardware`).
 - `tests/bruker/unit/test_dispatcher_support.py`: the map timing fields and
@@ -321,8 +399,10 @@ LaserControl.
 - `tests/external_oem/test_adapter_oxford_hardware.py` and
   `tests/bruker/hardware/test_bruker_adapter_hardware.py`: read-only adapter
   checks under the vendor marker, plus an insert/retract round trip that also
-  needs `hardware` and a motion opt-in. Bruker EBSD is not covered yet (the
-  camera positions must be measured first).
+  needs `hardware` and a motion opt-in. The round trip goes through
+  `external_devices`, so it moves under the collision check and the CCD.
+  Bruker EBSD is not covered yet (the camera positions must be measured
+  first).
 - `tests/test_marker_gating.py`: the gating rules themselves.
 
 ### Markers
@@ -379,19 +459,20 @@ carries every marker for what it needs and is skipped unless all are available:
 
 - **Collision checks** (`insertable_devices.detectors_will_collide`) read the
   external EBSD/EDS states from, in order: states the caller passes, the source
-  the dispatcher registers per experiment (`dispatch.use_for_collision_checks`,
-  called by `workflow.pre_flight_check`), then LaserControl. An external
+  pyTriBeam registers per experiment
+  (`external_devices.use_for_collision_checks`, called by
+  `workflow.pre_flight_check`), then LaserControl. An external
   detector no source can report is assumed to be in the way. Before, the check
   always asked LaserControl, and raised `AttributeError` without it, including
   when inserting the CBS.
 - **Stage motion:** `stage.step_start_position` calls
-  `dispatch.check_safe_for_stage_motion`, which refuses to move while a
+  `external_devices.check_safe_for_stage_motion`, which refuses to move while a
   configured detector reports `INSERTED`, `BUSY` or `ERROR` (an unreadable
   state counts as `ERROR`). `INDERTERMINATE` is reported but allowed, so a
   vendor that cannot report the position does not halt every slice.
 - **`insertable_devices.retract_all_devices`** takes optional
-  `general_settings`; with them, external detectors are retracted through the
-  dispatcher. The GUI's stop/abort and move-to-step paths pass them.
+  `general_settings`; with them, external detectors are retracted through
+  `external_devices`. The GUI's stop/abort and move-to-step paths pass them.
 - **GUI connection test** (`laser._device_connections(general_settings=...)`)
   reports configured detectors through the dispatcher; the GUI builds the
   settings from the loaded configuration, and falls back to LaserControl (with
@@ -425,3 +506,6 @@ carries every marker for what it needs and is skipped unless all are available:
 | Bruker credentials | Fixed defaults (`edx` / `edx`), not configured. |
 | Sessions | A fresh session per call is fine. |
 | Bruker HDF5 output | Dropped: ESPRIT's `.bcf` (and `.bmp` overview) per map is the data, as before. |
+| Standalone package | `external_oem` imports no AutoScript and no AutoScript-bound pyTriBeam module. Collision checks, the chamber CCD, the stage-motion check and metric logging live in `pytribeam.external_devices`. The LaserControl adapter is `adapters.tfs_laser`, because `Laser.PythonControl` imports no AutoScript. |
+| Map results | Maps return a `MapResult` (metrics, timing, files, messages) and raise on failure. pyTriBeam logs the metrics. Maps never move a detector. |
+| EDAX camera saturation | Not measured until the IPAPI is shown to put the beam on the sample without AutoScript; TODO in `edax/workflow.map_ebsd`. |

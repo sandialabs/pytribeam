@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import oxford as oxford_adapter  # noqa: E402
 from pytribeam.external_oem.core.errors import (  # noqa: E402
@@ -123,7 +123,7 @@ class TestFullFlow:
         assert oxford_adapter.get_ebsd_camera_state(SETTINGS) == STATE.INSERTED
         assert oxford_adapter.get_eds_detector_state(SETTINGS) == STATE.INSERTED
 
-        assert oxford_adapter.map_ebsd(SETTINGS, step, 7, print)
+        assert oxford_adapter.map_ebsd(SETTINGS, step, 7)
 
         assert oxford_adapter.retract_ebsd_camera(MICROSCOPE, SETTINGS)
         assert oxford_adapter.retract_eds_detector(MICROSCOPE, SETTINGS)
@@ -142,17 +142,22 @@ class TestFullFlow:
         assert oxford_adapter.set_eds_parameters(SETTINGS, step)
         assert sim.loaded_profile == EDS_PROFILE
         assert oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
-        assert oxford_adapter.map_eds(SETTINGS, step, 1, print)
+        assert oxford_adapter.map_eds(SETTINGS, step, 1)
         assert oxford_adapter.retract_eds_detector(MICROSCOPE, SETTINGS)
         assert all_disconnected(sim)
 
 
-class TestThroughTheDispatcher:
-    """The dispatcher guards the adapter's moves: collision check and CCD."""
+def guarded(function):
+    """Call an `external_devices` motion function for the Oxford settings."""
+    return function(microscope=MICROSCOPE, general_settings=SETTINGS)
+
+
+class TestThroughExternalDevices:
+    """pyTriBeam guards the adapter's moves: collision check and CCD."""
 
     def test_insert_and_retract_are_guarded(self, sim):
-        assert external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
-        assert external_devices.retract_ebsd_camera(MICROSCOPE, SETTINGS)
+        assert guarded(external_devices.insert_ebsd_camera)
+        assert guarded(external_devices.retract_ebsd_camera)
 
         assert sim.chamber.events == ["ccd_on", "ccd_off"] * 2
         assert [detector for detector, _ in sim.chamber.checked] == [
@@ -163,7 +168,7 @@ class TestThroughTheDispatcher:
         sim.chamber.collide = True
 
         with pytest.raises(DetectorError, match="collide"):
-            external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+            guarded(external_devices.insert_ebsd_camera)
         assert oxford_adapter.get_ebsd_camera_state(SETTINGS) == STATE.RETRACTED
         assert sim.chamber.events == []
 
@@ -171,16 +176,16 @@ class TestThroughTheDispatcher:
         sim.ebsd.touch_at_mm = 50.0
 
         with pytest.raises(DetectorError):
-            external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+            guarded(external_devices.insert_ebsd_camera)
         assert sim.chamber.events == ["ccd_on", "ccd_off"]
         assert all_disconnected(sim)
 
     def test_stage_guard_sees_an_inserted_camera(self, sim):
-        external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+        guarded(external_devices.insert_ebsd_camera)
 
         with pytest.raises(DetectorError, match="EBSD is INSERTED"):
             external_devices.check_safe_for_stage_motion(SETTINGS)
-        external_devices.retract_ebsd_camera(MICROSCOPE, SETTINGS)
+        guarded(external_devices.retract_ebsd_camera)
         assert external_devices.check_safe_for_stage_motion(SETTINGS)
 
 
@@ -329,14 +334,14 @@ class TestMaps:
     def test_map_requires_aztec_readiness(self, sim):
         """With the camera retracted AZtec is not ready; the map says why."""
         with pytest.raises(DetectorError, match="not inserted"):
-            oxford_adapter.map_ebsd(SETTINGS, ebsd_settings(), 1, print)
+            oxford_adapter.map_ebsd(SETTINGS, ebsd_settings(), 1)
 
     def test_failed_acquisition_raises(self, sim):
         oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
         sim.fail_next_acquisition = "beam blanked"
 
         with pytest.raises(DetectorError, match="beam blanked"):
-            oxford_adapter.map_eds(SETTINGS, eds_settings(), 1, print)
+            oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
         assert all_disconnected(sim)
 
     @pytest.mark.parametrize(
@@ -369,11 +374,16 @@ class TestMaps:
         oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
         step = tbt.EDSSettings(image=None, oxford=_oxford(EDS_PROFILE, "eds_1"))
 
-        assert oxford_adapter.map_eds(SETTINGS, step, 7, print)
+        result = oxford_adapter.map_eds(SETTINGS, step, 7)
 
         ((folder, name),) = self.exported(sim)
         assert folder == DATA_FOLDER
         assert name.startswith("eds_1_slice_0007_") and name.endswith(".h5oina")
+        # The result names the map and lists the export, as the AZtec PC sees it.
+        assert result.name == "eds_1_slice_0007"
+        assert [Path(_slashes(path)).name for path in result.files] == [name]
+        assert result.metrics == {}
+        assert result.duration_s >= 0
 
     def test_ebsd_with_concurrent_eds_exports_both_maps(self, sim):
         sim.ebsd_includes_eds = True
@@ -383,7 +393,7 @@ class TestMaps:
             image=None, enable_eds=True, oxford=_oxford(EBSD_PROFILE, "ebsd_1")
         )
 
-        oxford_adapter.map_ebsd(SETTINGS, step, 2, print)
+        oxford_adapter.map_ebsd(SETTINGS, step, 2)
 
         exported = self.exported(sim)
         assert len(exported) == 2
@@ -392,7 +402,7 @@ class TestMaps:
 
     def test_maps_go_into_the_experiment_project(self, sim):
         oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
-        oxford_adapter.map_eds(SETTINGS, eds_settings(), 1, print)
+        oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
 
         projects = [p for p in sim.of_type(E.DataType.PROJECT) if p.file_name]
         ours = [p for p in projects if _slashes(p.file_name) == PROJECT_FILE]
@@ -407,8 +417,8 @@ class TestMaps:
         oxford_adapter.preflight_eds(SETTINGS, [eds_settings()])
         oxford_adapter.preflight_eds(SETTINGS, [eds_settings()])
         oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
-        oxford_adapter.map_eds(SETTINGS, eds_settings(), 1, print)
-        oxford_adapter.map_eds(SETTINGS, eds_settings(), 2, print)
+        oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
+        oxford_adapter.map_eds(SETTINGS, eds_settings(), 2)
 
         files = [
             _slashes(p.file_name)
@@ -422,7 +432,7 @@ class TestMaps:
         sim.ids_only_with_status_images = True
         oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
 
-        assert oxford_adapter.map_eds(SETTINGS, eds_settings(), 1, print)
+        assert oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
         assert len(sim.exports) == 1
 
     def test_a_failed_export_stops_the_experiment(self, sim):
@@ -430,7 +440,7 @@ class TestMaps:
         sim.fail_next_export = "disk full"
 
         with pytest.raises(DetectorError, match="could not export.*still in the AZtec"):
-            oxford_adapter.map_eds(SETTINGS, eds_settings(), 1, print)
+            oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
         assert all_disconnected(sim)
 
     def test_preflight_creates_the_local_project_folder(

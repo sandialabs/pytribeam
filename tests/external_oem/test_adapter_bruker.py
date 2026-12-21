@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import bruker as bruker_adapter  # noqa: E402
 from pytribeam.external_oem.bruker.types import (  # noqa: E402
@@ -355,8 +355,12 @@ class TestEdsDetector:
     def test_through_the_dispatcher_moves_are_guarded(self, esprit):
         settings = settings_for()
 
-        assert external_devices.insert_eds_detector(MICROSCOPE, settings)
-        assert external_devices.retract_eds_detector(MICROSCOPE, settings)
+        assert external_devices.insert_eds_detector(
+            microscope=MICROSCOPE, general_settings=settings
+        )
+        assert external_devices.retract_eds_detector(
+            microscope=MICROSCOPE, general_settings=settings
+        )
 
         assert calls(esprit, "move_eds") == [
             ("move_eds", "acquire", ["ccd_on"]),
@@ -375,7 +379,9 @@ class TestEdsDetector:
         esprit.chamber.collide = True
 
         with pytest.raises(DetectorError, match="collide"):
-            external_devices.insert_eds_detector(MICROSCOPE, settings_for())
+            external_devices.insert_eds_detector(
+                microscope=MICROSCOPE, general_settings=settings_for()
+            )
         assert calls(esprit, "move_eds") == []
 
     def test_motion_is_off_unless_set(self, esprit):
@@ -426,7 +432,9 @@ class TestEbsdCamera:
     def test_through_the_dispatcher_moves_are_guarded(self, esprit):
         settings = settings_for()
 
-        external_devices.insert_ebsd_camera(MICROSCOPE, settings)
+        external_devices.insert_ebsd_camera(
+            microscope=MICROSCOPE, general_settings=settings
+        )
 
         assert calls(esprit, "move_ebsd") == [("move_ebsd", INSERTED_MM, ["ccd_on"])]
         assert [d for d, _ in esprit.chamber.checked] == [tbt.DetectorType.EBSD]
@@ -492,7 +500,7 @@ class TestPreflightAndParameters:
             lambda s, p: bruker_adapter.set_eds_parameters(
                 s, eds_step(p, bruker=False)
             ),
-            lambda s, p: bruker_adapter.map_eds(s, eds_step(p, bruker=False), 1, print),
+            lambda s, p: bruker_adapter.map_eds(s, eds_step(p, bruker=False), 1),
         ],
     )
     def test_a_step_without_bruker_settings_is_refused(self, esprit, tmp_path, call):
@@ -537,28 +545,36 @@ class TestPreflightAndParameters:
 
 class TestMaps:
     def test_eds_map_saves_bcf_and_overview(self, esprit, tmp_path):
-        assert bruker_adapter.map_eds(settings_for(), eds_step(tmp_path), 3, print)
+        result = bruker_adapter.map_eds(settings_for(), eds_step(tmp_path), 3)
 
         ((_, map_settings, max_wait_s),) = calls(esprit, "acquire")
+        assert result.files == (
+            map_settings.output_bcf_path,
+            map_settings.output_image_path,
+        )
+        assert result.messages == ()
         assert map_settings.output_bcf_path.endswith(".bcf")
         assert "Slice_0003" in map_settings.output_bcf_path
         assert map_settings.output_image_path.endswith(".bmp")
         assert max_wait_s == 600.0
         assert (tmp_path / "esprit_eds").exists()
 
-    def test_a_missing_bcf_is_reported_not_raised(self, esprit, tmp_path, capsys):
+    def test_a_missing_bcf_is_reported_not_raised(self, esprit, tmp_path):
         esprit.save_bcf = False
 
-        assert bruker_adapter.map_eds(settings_for(), eds_step(tmp_path), 3, print)
-        assert "no .bcf file found" in capsys.readouterr().out
+        result = bruker_adapter.map_eds(settings_for(), eds_step(tmp_path), 3)
+
+        (message,) = result.messages
+        assert "no .bcf file found" in message
 
     @pytest.mark.parametrize("concurrent_eds", [False, True])
     def test_ebsd_map(self, esprit, tmp_path, concurrent_eds):
         step = ebsd_step(tmp_path, enable_eds=concurrent_eds)
 
-        assert bruker_adapter.map_ebsd(settings_for(), step, 5, print)
+        result = bruker_adapter.map_ebsd(settings_for(), step, 5)
 
         ((_, acquisition),) = calls(esprit, "ebsd_acquisition")
+        assert result.files == (acquisition.output_path,)
         assert "Slice_0005" in acquisition.output_path
         assert acquisition.with_edx is concurrent_eds
         assert acquisition.with_patterns is True

@@ -15,8 +15,8 @@ EDS                       native IPAPI throughout, headless
 ========================  ================================================
 
 Unlike the read-only sweep in ``test_edax_ipapi_hardware.py``, these need the
-microscope PC: AutoScript for the camera-saturation measurement, the collision
-check and the chamber CCD, and the IPAPI for everything else. They insert detectors,
+microscope PC: AutoScript for the collision check and the chamber CCD, and the
+IPAPI for everything else. They insert detectors,
 scan the beam, and write maps, so they have their own opt-in::
 
     $env:PYTRIBEAM_TEST_OEM = "edax"
@@ -69,7 +69,7 @@ pytest.importorskip("autoscript_sdb_microscope_client")
 import h5py  # noqa: E402
 
 # Local scripts
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.image as img  # noqa: E402
 import pytribeam.insertable_devices as devices  # noqa: E402
 import pytribeam.log as log  # noqa: E402
@@ -295,7 +295,7 @@ def _collect_ebsd(microscope, experiment, *, slice_number, name, enable_eds):
     """Run the external-device half of the workflow's EBSD step.
 
     Returns the step and the imaging state from before the map, so the caller
-    can confirm the camera-saturation measurement restored it.
+    can confirm the map left the microscope's imaging state alone.
     """
     step = SimpleNamespace(number=slice_number, name=name)
     step_settings = _ebsd_step_settings(microscope, enable_eds)
@@ -318,11 +318,10 @@ def _collect_ebsd(microscope, experiment, *, slice_number, name, enable_eds):
             external_devices.insert_eds_detector(
                 microscope=microscope, general_settings=experiment
             )
-        # The saturation measurement must hand back exactly the imaging state
-        # it found. Capture that state here, after insertion: the collision
-        # check before insertion selects the CBS as the active detector as a
-        # side effect, so an earlier baseline would expect the wrong detector
-        # back.
+        # The map must leave the imaging state as it found it. Capture that
+        # state here, after insertion: the collision check before insertion
+        # selects the CBS as the active detector as a side effect, so an
+        # earlier baseline would expect the wrong detector back.
         before = _imaging_state(microscope)
         assert external_devices.map_ebsd(
             general_settings=experiment,
@@ -339,20 +338,21 @@ def _collect_ebsd(microscope, experiment, *, slice_number, name, enable_eds):
 
 
 def _assert_ebsd_map_recorded(microscope, experiment, step, slice_number, before):
-    """Check the log, the restored imaging state, and what EDAX was sent."""
+    """Check the log, the unchanged imaging state, and what EDAX was sent."""
     saturation = _logged(
         experiment, step, Constants.ebsd_camera_saturation_dataset_name
     )
     average_ci = _logged(experiment, step, Constants.ebsd_average_ci_dataset_name)
-    assert [number for number, _ in saturation] == [slice_number]
+    # Camera saturation needs the beam on the sample, which the IPAPI cannot
+    # do yet (see the TODO in edax/workflow.map_ebsd), so none is logged.
+    assert saturation == []
     assert [number for number, _ in average_ci] == [slice_number]
-    assert 0.0 <= saturation[0][1] <= 1.0
     # EDAX reports a CI of -1 for points it could not index.
     assert -1.0 <= average_ci[0][1] <= 1.0
 
     hfw_m, detector = _imaging_state(microscope)
-    assert hfw_m == pytest.approx(before[0], rel=1e-3), "field width not restored"
-    assert detector == before[1], "detector not restored after saturation"
+    assert hfw_m == pytest.approx(before[0], rel=1e-3), "field width changed"
+    assert detector == before[1], "detector changed during the map"
 
     size_um, step_um = _scan_geometry()
     with _ipapi(experiment.EDAX_settings) as client:

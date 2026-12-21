@@ -214,7 +214,8 @@ After `do_map_collection_start`, APEX identifies elements before it scans,
 which can take minutes, and reports `Ready` meanwhile: the same status as a
 finished map. So until an EDS map has been seen mapping (`MappingActive`),
 `Ready` means "not started yet". The wait allows
-`Constants.edax_eds_map_start_timeout_s` (10 minutes) for the scan to begin,
+`OemConstants.edax_eds_map_start_timeout_s` (10 minutes, in
+`external_oem/core/constants.py`) for the scan to begin,
 and the duration budget runs from then. A map not seen starting in that time
 fails with an error saying so. EBSD maps start at once and keep the old rule.
 
@@ -242,8 +243,7 @@ same dispatcher calls as the workflow's EBSD and EDS steps:
 | `test_eds_map` | EDS | native IPAPI throughout, headless |
 
 Unlike the read-only sweep above, these need the microscope PC (AutoScript for
-the camera-saturation measurement and the CCD view, LaserControl for the EBSD
-camera insertion).
+the collision check and the CCD view around each detector move).
 They insert detectors, scan the beam, and write maps, so they have their own
 opt-in:
 
@@ -288,9 +288,10 @@ What they check, beyond the map completing:
   `MappingComplete`). The EDS prediction is points x lines x frames x dwell
   from the preset, not APEX's `get_map_duration`, which multiplies by the
   stale stored line count. It omits APEX's overhead, so it is a lower bound;
-- camera saturation and average CI land in the HDF5 log for the right slice;
-- the microscope's field width and detector are restored after the saturation
-  measurement;
+- average CI lands in the HDF5 log for the right slice, and no camera
+  saturation does (it needs the beam on the sample; see the TODO in
+  `edax/workflow.map_ebsd`);
+- the map leaves the microscope's field width and detector unchanged;
 - EDAX received the requested scan area, custom resolution, and step size;
 - spectra are enabled for the EBSD + EDS map and **cleared** for the EBSD-only
   map, which first switches them on to mimic a preceding EBSD + EDS step;

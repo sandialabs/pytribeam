@@ -7,10 +7,11 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import edax as edax_adapter  # noqa: E402
 from pytribeam.external_oem.core.errors import DetectorError  # noqa: E402
+from pytribeam.external_oem.edax import mapping  # noqa: E402
 from pytribeam.external_oem.edax.errors import EdaxStateError  # noqa: E402
 from pytribeam.external_oem.edax.types import (  # noqa: E402
     EdaxCameraStatus,
@@ -126,13 +127,29 @@ def ipapi(monkeypatch, chamber):
         "preflight_eds",
         "insert_eds_detector",
         "retract_eds_detector",
-        "map_ebsd",
-        "map_eds",
     ):
         record(name)
+    record("map_ebsd", edax_map_result())
+    record("map_eds", edax_map_result(metrics={}))
     record("eds_detector_state", STATE.RETRACTED)
     state.record = record
     return state
+
+
+def edax_map_result(tag="slice_0004", metrics=None) -> mapping.EdaxMapResult:
+    """What edax.workflow returns for a completed map."""
+    return mapping.EdaxMapResult(
+        tag=tag,
+        status=EdaxMappingStatus.MAPPING_COMPLETE,
+        predicted_duration_s=60.0,
+        duration_s=62.5,
+        metrics={mapping.AVERAGE_CI: 0.42} if metrics is None else metrics,
+    )
+
+
+def guarded(function):
+    """Call an `external_devices` motion function for the EDAX settings."""
+    return function(microscope=MICROSCOPE, general_settings=SETTINGS)
 
 
 def commands(state):
@@ -177,8 +194,8 @@ class TestCameraMotion:
         assert ipapi.chamber.checked == []
         assert ipapi.open_clients == 0
 
-    def test_through_the_dispatcher_insert_is_guarded(self, ipapi):
-        assert external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+    def test_through_external_devices_insert_is_guarded(self, ipapi):
+        assert guarded(external_devices.insert_ebsd_camera)
 
         assert [d for d, _ in ipapi.chamber.checked] == [tbt.DetectorType.EBSD]
         assert ("insert_camera", ["ccd_on"]) in ipapi.calls
@@ -191,11 +208,11 @@ class TestCameraMotion:
         assert "insert_camera" not in commands(ipapi)
         assert ipapi.chamber.events == []
 
-    def test_dispatcher_refuses_a_possible_collision(self, ipapi):
+    def test_external_devices_refuses_a_possible_collision(self, ipapi):
         ipapi.chamber.collide = True
 
         with pytest.raises(DetectorError, match="collide"):
-            external_devices.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+            guarded(external_devices.insert_ebsd_camera)
         assert ipapi.calls == []
 
     @pytest.mark.parametrize(
@@ -233,27 +250,21 @@ class TestCameraMotion:
         assert edax_adapter.retract_ebsd_camera(MICROSCOPE, SETTINGS)
         assert "retract_camera" not in commands(ipapi)
 
-    def test_eds_insert_goes_to_the_workflow(self, ipapi):
+    def test_eds_motion_goes_to_the_workflow(self, ipapi):
+        """No microscope reaches EDAX: the CCD and collision check are pyTriBeam's."""
         assert edax_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
-        assert ipapi.calls == [("insert_eds_detector", (SETTINGS, MICROSCOPE))]
-
-    def test_eds_retract_over_the_ipapi(self, ipapi):
-        """Retracted here, so the dispatcher's CCD handling applies to it."""
         assert edax_adapter.retract_eds_detector(MICROSCOPE, SETTINGS)
-        assert ("retract_detector", []) in ipapi.calls
-        assert "retract_eds_detector" not in commands(ipapi)
+        assert ipapi.calls == [
+            ("insert_eds_detector", (SETTINGS,)),
+            ("retract_eds_detector", (SETTINGS,)),
+        ]
 
-    def test_eds_retract_is_a_no_op_when_out(self, ipapi):
-        ipapi.eds_slide = EdaxDetectorSlideStatus.SLIDE_OUT
+    def test_eds_moves_through_external_devices_are_guarded(self, ipapi):
+        assert guarded(external_devices.insert_eds_detector)
+        assert guarded(external_devices.retract_eds_detector)
 
-        assert edax_adapter.retract_eds_detector(MICROSCOPE, SETTINGS)
-        assert "retract_detector" not in commands(ipapi)
-
-    def test_eds_collision_refusal_is_a_detector_error(self, ipapi):
-        ipapi.record("insert_eds_detector", SystemError("may collide"))
-
-        with pytest.raises(DetectorError, match="may collide"):
-            edax_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
+        assert [d for d, _ in ipapi.chamber.checked] == [tbt.DetectorType.EDS]
+        assert ipapi.chamber.events == ["ccd_on", "ccd_off"] * 2
 
 
 class TestPreflight:
@@ -305,17 +316,26 @@ class TestParametersAndMaps:
         assert edax_adapter.set_eds_parameters(SETTINGS, eds_settings())
         assert ipapi.calls == []
 
-    def test_ebsd_map_forwards_the_metric_callback(self, ipapi):
+    def test_ebsd_map_returns_the_average_ci(self, ipapi):
         step = ebsd_settings()
 
-        assert edax_adapter.map_ebsd(SETTINGS, step, 4, print)
-        assert ipapi.calls == [("map_ebsd", (SETTINGS, step, 4, print))]
+        result = edax_adapter.map_ebsd(SETTINGS, step, 4)
+
+        assert ipapi.calls == [("map_ebsd", (SETTINGS, step, 4))]
+        assert result == tbt.MapResult(
+            name="slice_0004",
+            metrics={tbt.AVERAGE_CI: 0.42},
+            duration_s=62.5,
+            predicted_duration_s=60.0,
+        )
 
     def test_eds_map(self, ipapi):
         step = eds_settings()
 
-        assert edax_adapter.map_eds(SETTINGS, step, 4, print)
+        result = edax_adapter.map_eds(SETTINGS, step, 4)
+
         assert ipapi.calls == [("map_eds", (SETTINGS, step, 4))]
+        assert result.metrics == {}
 
     def test_eds_step_parameters(self, ipapi):
         step = tbt.EDSSettings(
@@ -346,13 +366,15 @@ class TestParametersAndMaps:
         monkeypatch.setattr(
             edax_adapter.edax_workflow,
             "map_eds",
-            lambda *args, params=None: seen.update(params=params),
+            lambda *args, params=None: (
+                seen.update(params=params) or edax_map_result(metrics={})
+            ),
         )
         step = tbt.EDSSettings(
             image=None, edax=tbt.EdaxEDSStepSettings(resolution="64x50")
         )
 
-        edax_adapter.map_eds(SETTINGS, step, 4, print)
+        edax_adapter.map_eds(SETTINGS, step, 4)
 
         assert seen["params"].resolution is EdaxEdsResolution.PRESET_64X50
 

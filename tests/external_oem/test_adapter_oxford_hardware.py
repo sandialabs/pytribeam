@@ -34,7 +34,8 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
+import pytribeam.external_oem.dispatch as dispatch  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import oxford as oxford_adapter  # noqa: E402
 
@@ -155,22 +156,23 @@ def test_preflight(settings):
         (
             external_devices.insert_ebsd_camera,
             external_devices.retract_ebsd_camera,
-            external_devices.get_ebsd_camera_state,
+            dispatch.get_ebsd_camera_state,
         ),
         (
             external_devices.insert_eds_detector,
             external_devices.retract_eds_detector,
-            external_devices.get_eds_detector_state,
+            dispatch.get_eds_detector_state,
         ),
     ],
     ids=["ebsd", "eds"],
 )
 def test_insert_and_retract(microscope, settings, insert, retract, read):
+    """Through pyTriBeam's guards: collision check, then the move under the CCD."""
     STATE = tbt.RetractableDeviceState
     assert read(settings) == STATE.RETRACTED, "start with the detector retracted"
     try:
-        assert insert(microscope, settings)
+        assert insert(microscope=microscope, general_settings=settings)
         assert read(settings) == STATE.INSERTED
     finally:
-        assert retract(microscope, settings)
+        assert retract(microscope=microscope, general_settings=settings)
     assert read(settings) == STATE.RETRACTED

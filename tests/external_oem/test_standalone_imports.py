@@ -1,9 +1,9 @@
-"""The Oxford and Bruker paths of external_oem import without AutoScript.
+"""Every module of external_oem imports without AutoScript.
 
 Each check runs in a fresh interpreter that blocks AutoScript, so it holds on
 the microscope PC and on the simulator machine too, where AutoScript is
-installed. `dispatch`, the EDAX workflow and the LaserControl adapter still
-import AutoScript-bound pytribeam modules and are not listed.
+installed. The microscope-side work (collision checks, the chamber CCD, metric
+logging) lives in pyTriBeam: `pytribeam.external_devices`.
 """
 
 import subprocess
@@ -16,6 +16,7 @@ STANDALONE_MODULES = [
     "pytribeam.external_oem.core.errors",
     "pytribeam.external_oem.core.types",
     "pytribeam.external_oem.core.vendor",
+    "pytribeam.external_oem.dispatch",
     "pytribeam.external_oem.oxford",
     "pytribeam.external_oem.oxford.simulator",
     "pytribeam.external_oem.oxford.h5oina",
@@ -24,10 +25,20 @@ STANDALONE_MODULES = [
     "pytribeam.external_oem.bruker.session",
     "pytribeam.external_oem.adapters.bruker",
     "pytribeam.external_oem.edax",
+    "pytribeam.external_oem.edax.workflow",
+    "pytribeam.external_oem.adapters.edax",
+    "pytribeam.external_oem.adapters.tfs_laser",
 ]
 
 #: Modules that must stay unloaded: each imports AutoScript.
-AUTOSCRIPT_BOUND = ["pytribeam.types", "pytribeam.constants", "pytribeam.log"]
+AUTOSCRIPT_BOUND = [
+    "pytribeam.types",
+    "pytribeam.constants",
+    "pytribeam.log",
+    "pytribeam.insertable_devices",
+    "pytribeam.image",
+    "pytribeam.laser",
+]
 
 _PROBE = """
 import sys

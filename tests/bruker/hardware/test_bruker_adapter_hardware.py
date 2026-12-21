@@ -32,7 +32,7 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 from pytribeam.external_oem.adapters import bruker as bruker_adapter  # noqa: E402
 from pytribeam.external_oem.core.errors import (  # noqa: E402
@@ -137,8 +137,12 @@ def test_eds_insert_and_retract(microscope, settings):
 
     try:
         # Through the dispatcher, which owns the collision check and CCD.
-        assert external_devices.insert_eds_detector(microscope, settings)
+        assert external_devices.insert_eds_detector(
+            microscope=microscope, general_settings=settings
+        )
         assert bruker_adapter.get_eds_detector_state(settings) == STATE.INSERTED
     finally:
-        assert external_devices.retract_eds_detector(microscope, settings)
+        assert external_devices.retract_eds_detector(
+            microscope=microscope, general_settings=settings
+        )
     assert bruker_adapter.get_eds_detector_state(settings) == STATE.RETRACTED

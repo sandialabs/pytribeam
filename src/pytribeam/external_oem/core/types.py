@@ -15,7 +15,8 @@ from __future__ import annotations
 # Default python modules
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Mapping, NamedTuple, Tuple
 
 if TYPE_CHECKING:  # annotations only; pytribeam.types imports AutoScript
     from pytribeam.types import MicroscopeConnection
@@ -261,3 +262,80 @@ class BrukerEBSDStepSettings(NamedTuple):
     map: BrukerMapSettings
     save_patterns: bool = False
     run_name: str = "ebsd"
+
+
+#: Vendor-neutral metric names a `MapResult` can carry. pyTriBeam logs each
+#: name it knows to its own HDF5 dataset.
+CAMERA_SATURATION = "camera_saturation"
+AVERAGE_CI = "average_ci"
+
+
+class MapResult(NamedTuple):
+    """
+    What one EBSD or EDS map reports back to pyTriBeam.
+
+    A map that fails raises a `core.errors.DetectorError`; it never returns a
+    result, so there is no success flag.
+
+    ## Attributes
+
+    - `name` (`str`): Name or tag the vendor stored the map under.
+    - `metrics` (`Mapping[str, float]`): Scalar measurements keyed by metric
+      name (`CAMERA_SATURATION`, `AVERAGE_CI`). Empty when the vendor reports
+      none.
+    - `duration_s` (`float, optional`): Measured collection time, when the
+      vendor reports it.
+    - `predicted_duration_s` (`float, optional`): Collection time the vendor
+      predicted, when it reports one.
+    - `files` (`Tuple[str, ...]`): Data files the vendor wrote, as paths on the
+      vendor computer.
+    - `messages` (`Tuple[str, ...]`): Warnings and notes for the operator, such
+      as a missing output file.
+    """
+
+    name: str
+    metrics: Mapping[str, float] = MappingProxyType({})
+    duration_s: float = None
+    predicted_duration_s: float = None
+    files: Tuple[str, ...] = ()
+    messages: Tuple[str, ...] = ()
+
+
+class EDAXConfig(NamedTuple):
+    """General configuration for EDAX"""
+
+    save_directory: Path  # on EDAX computer
+    project_name: str
+    connection: MicroscopeConnection = None
+
+
+class EdaxEDSStepSettings(NamedTuple):
+    """
+    EDAX settings for one EDS step. Unset fields leave APEX's value in place.
+
+    ## Attributes
+
+    - `resolution` (`str, optional`): Map size preset, e.g. `"512x400"`.
+    - `num_frames` (`int, optional`): Number of frames in the map.
+    - `dwell_us` (`float, optional`): Dwell time per point in microseconds.
+    """
+
+    resolution: str = None
+    num_frames: int = None
+    dwell_us: float = None
+
+
+class MapStatus(Enum):
+    """
+    Map status for EBSD or EDS.
+
+    ## Attributes
+
+    - `ACTIVE` (`str`): Active map status.
+    - `IDLE` (`str`): Idle map status.
+    - `ERROR` (`str`): Error map status.
+    """
+
+    ACTIVE = "Active"
+    IDLE = "Idle"
+    ERROR = "Error"

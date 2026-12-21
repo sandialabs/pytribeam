@@ -403,7 +403,9 @@ def _status_images(acquisition_type: AcquisitionType) -> StatusImageTypes:
     return images
 
 
-def _map(general_settings, step_settings, slice_number, technique: str) -> bool:
+def _map(
+    general_settings, step_settings, slice_number, technique: str
+) -> oem_types.MapResult:
     step = _step(step_settings, technique)
     acquisition_type = _acquisition_type(step_settings, technique=technique)
     name = map_name(step.run_name, slice_number)
@@ -428,19 +430,43 @@ def _map(general_settings, step_settings, slice_number, technique: str) -> bool:
                 f"export it: {error}. It is still in the AZtec project "
                 f"{project.file_name}."
             ) from error
-    for files in result.files:
-        print(f"\tAZtec exported {files.scan}")
-        if files.patterns:
-            print(f"\t\tpatterns: {files.patterns}")
-    return True
+    return map_result(name=name, result=result)
+
+
+def map_result(*, name: str, result) -> oem_types.MapResult:
+    """Translate an `AztecSession.scan` result into a `MapResult`.
+
+    AZtec reports no scalar quality metrics through the plugin API, so
+    `metrics` is empty. Paths are as the AZtec PC sees them.
+    """
+    acquisition = result.acquisition
+    messages = [acquisition.message] if acquisition.message else []
+    files = []
+    for exported in result.files:
+        files.append(exported.scan)
+        if exported.patterns:
+            files.append(exported.patterns)
+        if exported.technique == "ebsd" and exported.patterns_present is False:
+            messages.append(
+                "no .ebsp pattern file next to the export; pattern saving is an "
+                "AZtec profile setting"
+            )
+    duration_s = None
+    if acquisition.started_at is not None and acquisition.finished_at is not None:
+        duration_s = acquisition.finished_at - acquisition.started_at
+    return oem_types.MapResult(
+        name=name,
+        duration_s=duration_s,
+        files=tuple(files),
+        messages=tuple(messages),
+    )
 
 
 def map_ebsd(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EBSDSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
+) -> oem_types.MapResult:
     """Collect one EBSD map, with concurrent EDS when the step enables it, and
     export it to .h5oina (EDS included).
 
@@ -453,7 +479,6 @@ def map_eds(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EDSSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
+) -> oem_types.MapResult:
     """Collect one EDS map and export it to .h5oina."""
     return _map(general_settings, step_settings, slice_number, "EDS")

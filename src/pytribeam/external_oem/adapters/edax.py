@@ -8,17 +8,19 @@ EDAX IPAPI (TEAM/APEX). LaserControl is never used.
 Mostly a thin layer over `pytribeam.external_oem.edax.workflow`, which already
 handles preflight, EDS motion and both maps. This module adds EBSD camera
 motion and state over the IPAPI, translates EDAX states to
-`tbt.RetractableDeviceState`, and applies EBSD step parameters.
+`RetractableDeviceState`, and applies EBSD step parameters. It imports no
+AutoScript.
 
 See the adapter contract in `pytribeam.external_oem.dispatch`.
 """
 
+from __future__ import annotations
+
 # Default python modules
-from typing import Callable, List
+from typing import TYPE_CHECKING, List
 
 # Local scripts
-import pytribeam.types as tbt
-from pytribeam.external_oem.core.errors import DetectorError
+from pytribeam.external_oem.core import types as oem_types
 from pytribeam.external_oem.edax import mapping
 from pytribeam.external_oem.edax import workflow as edax_workflow
 from pytribeam.external_oem.edax.client import EdaxClient
@@ -27,14 +29,16 @@ from pytribeam.external_oem.edax.eds import EdaxEdsController
 from pytribeam.external_oem.edax.errors import EdaxStateError
 from pytribeam.external_oem.edax.types import (
     EdaxCameraStatus,
-    EdaxDetectorSlideStatus,
     EdaxDetectorStatus,
     EdaxEdsMapParams,
     EdaxEdsResolution,
     EdaxMappingStatus,
 )
 
-STATE = tbt.RetractableDeviceState
+if TYPE_CHECKING:  # annotations only; pytribeam.types imports AutoScript
+    import pytribeam.types as tbt
+
+STATE = oem_types.RetractableDeviceState
 
 #: EDAX EBSD camera slide status as pyTriBeam's generic device state. Every
 #: EdaxCameraStatus member must appear here (checked by the tests).
@@ -105,7 +109,7 @@ def ebsd_map_params(step_settings: tbt.EBSDSettings):
 
 def test_connection(
     general_settings: tbt.GeneralSettings,
-    technique: tbt.ExternalTechnique,
+    technique: oem_types.ExternalTechnique,
 ) -> bool:
     """Open, unlock and close an IPAPI connection. EBSD and EDS share it."""
     connection = edax_workflow.connection_settings(general_settings.EDAX_settings)
@@ -145,14 +149,14 @@ def preflight_eds(
 
 def get_ebsd_camera_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     with _client(general_settings, quiet=True) as client:
         return CAMERA_STATE[EdaxEbsdController(client).camera_status()]
 
 
 def get_eds_detector_state(
     general_settings: tbt.GeneralSettings,
-) -> tbt.RetractableDeviceState:
+) -> oem_types.RetractableDeviceState:
     return edax_workflow.eds_detector_state(general_settings)
 
 
@@ -161,11 +165,11 @@ def insert_ebsd_camera(
     general_settings: tbt.GeneralSettings,
 ) -> bool:
     """
-    Insert the EBSD camera over the IPAPI, under the live chamber CCD.
+    Insert the EBSD camera over the IPAPI.
 
     Refuses while a map is running, or unless the slide reports fully out (an
-    unknown or intermediate position could not be confirmed). The dispatcher
-    checks for collisions first and shows the chamber CCD around this call.
+    unknown or intermediate position could not be confirmed). pyTriBeam checks
+    for collisions first and shows the chamber CCD around this call.
     """
     with _client(general_settings) as client:
         ebsd = EdaxEbsdController(client)
@@ -189,18 +193,15 @@ def insert_eds_detector(
     microscope: tbt.Microscope,
     general_settings: tbt.GeneralSettings,
 ) -> bool:
-    """Insert the EDS detector over the IPAPI, under the live chamber CCD."""
-    try:
-        return edax_workflow.insert_eds_detector(general_settings, microscope)
-    except SystemError as error:  # the workflow's collision refusal
-        raise DetectorError(str(error)) from error
+    """Insert the EDS detector over the IPAPI (see `edax_workflow`)."""
+    return edax_workflow.insert_eds_detector(general_settings)
 
 
 def retract_ebsd_camera(
     microscope: tbt.Microscope,
     general_settings: tbt.GeneralSettings,
 ) -> bool:
-    """Retract the EBSD camera over the IPAPI, under the live chamber CCD.
+    """Retract the EBSD camera over the IPAPI.
 
     Retraction is the safe direction, so it proceeds from any slide state.
     """
@@ -216,19 +217,8 @@ def retract_eds_detector(
     microscope: tbt.Microscope,
     general_settings: tbt.GeneralSettings,
 ) -> bool:
-    """Retract the EDS detector over the IPAPI, from any slide state.
-
-    Done here rather than through edax.workflow, whose retraction insists on
-    showing the CCD itself: the dispatcher shows it around this call, and
-    still retracts if it cannot (for example after the microscope client has
-    disconnected following an error).
-    """
-    with _client(general_settings) as client:
-        eds = EdaxEdsController(client)
-        if eds.slide_status() is EdaxDetectorSlideStatus.SLIDE_OUT:
-            return True
-        eds.retract_detector()
-    return True
+    """Retract the EDS detector over the IPAPI, from any slide state."""
+    return edax_workflow.retract_eds_detector(general_settings)
 
 
 # ----------------------------------------------------------------------
@@ -283,33 +273,52 @@ def set_eds_parameters(
     return True
 
 
+def map_result(result: mapping.EdaxMapResult) -> oem_types.MapResult:
+    """Translate an EDAX map result into a `MapResult`.
+
+    EDAX's metric names (`mapping.AVERAGE_CI`, `mapping.CAMERA_SATURATION`)
+    are translated to the vendor-neutral ones.
+    """
+    names = {
+        mapping.AVERAGE_CI: oem_types.AVERAGE_CI,
+        mapping.CAMERA_SATURATION: oem_types.CAMERA_SATURATION,
+    }
+    return oem_types.MapResult(
+        name=result.tag,
+        metrics={
+            names.get(name, name): value for name, value in result.metrics.items()
+        },
+        duration_s=result.duration_s,
+        predicted_duration_s=result.predicted_duration_s,
+    )
+
+
 def map_ebsd(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EBSDSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
+) -> oem_types.MapResult:
     """
-    Collect one EBSD map over the IPAPI.
+    Collect one EBSD map over the IPAPI and report its average CI.
 
-    Reports camera saturation and average CI through ``on_metric``. As proven
-    on hardware, the map retracts the camera itself when it finishes, so a
-    rejected map still leaves the camera out.
+    The camera stays inserted; pyTriBeam retracts it afterwards.
     """
-    edax_workflow.map_ebsd(general_settings, step_settings, slice_number, on_metric)
-    return True
+    return map_result(
+        edax_workflow.map_ebsd(general_settings, step_settings, slice_number)
+    )
 
 
 def map_eds(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EDSSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
-    edax_workflow.map_eds(
-        general_settings,
-        step_settings,
-        slice_number,
-        params=eds_map_params(step_settings),
+) -> oem_types.MapResult:
+    """Collect one EDS map over the IPAPI. EDS maps report no metrics."""
+    return map_result(
+        edax_workflow.map_eds(
+            general_settings,
+            step_settings,
+            slice_number,
+            params=eds_map_params(step_settings),
+        )
     )
-    return True

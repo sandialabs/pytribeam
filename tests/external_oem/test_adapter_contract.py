@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("autoscript_sdb_microscope_client")
 
-import pytribeam.external_oem.dispatch as external_devices  # noqa: E402
+import pytribeam.external_oem.dispatch as dispatch  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 
 #: Function name -> parameter names, as documented in dispatch.py.
@@ -23,8 +23,8 @@ CONTRACT = {
     "retract_eds_detector": ("microscope", "general_settings"),
     "set_ebsd_parameters": ("general_settings", "step_settings"),
     "set_eds_parameters": ("general_settings", "step_settings"),
-    "map_ebsd": ("general_settings", "step_settings", "slice_number", "on_metric"),
-    "map_eds": ("general_settings", "step_settings", "slice_number", "on_metric"),
+    "map_ebsd": ("general_settings", "step_settings", "slice_number"),
+    "map_eds": ("general_settings", "step_settings", "slice_number"),
 }
 
 
@@ -33,7 +33,7 @@ CONTRACT = {
     params=list(tbt.ExternalBackend), ids=lambda b: b.value.replace("_", "-")
 )
 def adapter(request):
-    return importlib.import_module(external_devices.ADAPTER_MODULES[request.param])
+    return importlib.import_module(dispatch.ADAPTER_MODULES[request.param])
 
 
 @pytest.mark.parametrize("name", sorted(CONTRACT))

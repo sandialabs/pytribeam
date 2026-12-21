@@ -990,7 +990,7 @@ def step_start_position(
     )
     # The external detectors were just retracted; refuse to move if any
     # configured one still reports being in the way.
-    import pytribeam.external_oem.dispatch as external_devices
+    import pytribeam.external_devices as external_devices
 
     external_devices.check_safe_for_stage_motion(general_settings)
 

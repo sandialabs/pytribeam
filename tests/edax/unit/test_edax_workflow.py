@@ -1,15 +1,14 @@
 #!/usr/bin/python3
 """
-Unit tests for the AutoScript-bound EDAX glue: EDS detector motion and setup.
+Unit tests for the EDAX workflow glue: EDS detector motion, setup and maps.
 
-Moving the EDS detector over the IPAPI replaces LaserControl's insert_EDS, so
-these pin down that every safeguard carried over: the CBS collision check, the
-live chamber CCD view around the move, refusing while a map runs, and refusing
-to insert a detector whose position cannot be read.
+The workflow imports no AutoScript. Moving the EDS detector over the IPAPI
+replaces LaserControl's insert_EDS; the collision check and the live chamber
+CCD around the move are now pyTriBeam's (`pytribeam.external_devices`), so
+these pin down what stays here: refusing while a map runs, refusing to insert a
+detector whose position cannot be read, and maps that never move a detector.
 
-The IPAPI is the fake service; the microscope's CCD calls and collision check
-are replaced with recorders, so no microscope is needed, but AutoScript must
-import.
+The IPAPI is the fake service, so no microscope and no AutoScript are needed.
 """
 
 # Default python modules
@@ -18,16 +17,15 @@ from types import SimpleNamespace
 # Third-party modules
 import pytest
 
-pytest.importorskip("autoscript_sdb_microscope_client")
-
 # Local scripts
-from helpers import FakeIpapi  # noqa: E402
-import pytribeam.external_oem.edax.workflow as edax_workflow  # noqa: E402
-import pytribeam.insertable_devices as devices  # noqa: E402
-import pytribeam.types as tbt  # noqa: E402
-from pytribeam.external_oem.edax.client import EdaxClient  # noqa: E402
-from pytribeam.external_oem.edax.errors import EdaxStateError  # noqa: E402
-from pytribeam.external_oem.edax.types import EdaxCommand  # noqa: E402
+from helpers import FakeIpapi
+import pytribeam.external_oem.core.types as oem_types
+import pytribeam.external_oem.edax.workflow as edax_workflow
+from pytribeam.external_oem.edax.client import EdaxClient
+from pytribeam.external_oem.edax.errors import EdaxStateError
+from pytribeam.external_oem.edax.types import EdaxCommand
+
+pytestmark = pytest.mark.detached
 
 INSERT = EdaxCommand.EDS_INSERT_DETECTOR.value
 RETRACT = EdaxCommand.EDS_RETRACT_DETECTOR.value
@@ -45,12 +43,11 @@ SETTINGS = SimpleNamespace(
 
 @pytest.fixture
 def rig(monkeypatch):
-    """Wire the glue to a fake IPAPI and record CCD and collision calls.
+    """Wire the glue to a fake IPAPI and record each command sent, in order.
 
-    Returns a namespace whose ``script`` sets the fake service's payloads, and
-    whose ``events`` interleave CCD view/pause with commands sent, in order.
+    Returns a namespace whose ``script`` sets the fake service's payloads.
     """
-    rig = SimpleNamespace(service=None, events=[], collide=False)
+    rig = SimpleNamespace(service=None, events=[])
 
     def script(**payloads):
         rig.service = FakeIpapi(payloads=payloads)
@@ -72,59 +69,28 @@ def rig(monkeypatch):
             quiet=True,
         ),
     )
-    monkeypatch.setattr(
-        devices, "CCD_view", lambda microscope, quad: rig.events.append("<ccd view>")
-    )
-    monkeypatch.setattr(
-        devices, "CCD_pause", lambda microscope, quad: rig.events.append("<ccd pause>")
-    )
-    monkeypatch.setattr(
-        devices,
-        "detectors_will_collide",
-        lambda microscope, detector_to_insert: rig.collide,
-    )
     return rig
-
-
-def _between_ccd(events, command):
-    """Return True when a command was sent with the CCD view live."""
-    index = events.index(command)
-    before = [e for e in events[:index] if e.startswith("<ccd")]
-    after = [e for e in events[index:] if e.startswith("<ccd")]
-    return before[-1:] == ["<ccd view>"] and after[:1] == ["<ccd pause>"]
 
 
 # ----------------------------------------------------------------------
 # Insertion
 # ----------------------------------------------------------------------
-def test_insert_moves_the_detector_under_the_live_ccd(rig, no_sleep):
+def test_insert_moves_the_detector(rig, no_sleep):
     # Read by the glue, re-read by the controller before moving, then polled.
     rig.script(
         get_eds_detector_status=["0", "0", "1"],
         get_map_status="Ready",
     )
 
-    assert edax_workflow.insert_eds_detector(SETTINGS, microscope=None)
-    assert _between_ccd(rig.events, INSERT)
-
-
-def test_insert_refuses_a_possible_collision(rig):
-    """The CBS check runs before anything reaches the IPAPI."""
-    rig.collide = True
-    rig.script(get_eds_detector_status="0", get_map_status="Ready")
-
-    with pytest.raises(SystemError, match="collide"):
-        edax_workflow.insert_eds_detector(SETTINGS, microscope=None)
-    assert rig.events == []
+    assert edax_workflow.insert_eds_detector(SETTINGS)
+    assert INSERT in rig.events
 
 
 def test_insert_is_a_no_op_when_already_inserted(rig):
-    """No move means no CCD view either."""
     rig.script(get_eds_detector_status="1")
 
-    assert edax_workflow.insert_eds_detector(SETTINGS, microscope=None)
+    assert edax_workflow.insert_eds_detector(SETTINGS)
     assert INSERT not in rig.events
-    assert "<ccd view>" not in rig.events
 
 
 def test_insert_refuses_an_unreadable_position(rig):
@@ -132,7 +98,7 @@ def test_insert_refuses_an_unreadable_position(rig):
     rig.script(get_eds_detector_status="100")
 
     with pytest.raises(EdaxStateError, match="cannot report"):
-        edax_workflow.insert_eds_detector(SETTINGS, microscope=None)
+        edax_workflow.insert_eds_detector(SETTINGS)
     assert INSERT not in rig.events
 
 
@@ -141,46 +107,66 @@ def test_insert_refuses_while_a_map_is_running(rig):
     rig.script(get_eds_detector_status="0", get_map_status="MappingActive")
 
     with pytest.raises(EdaxStateError, match="running"):
-        edax_workflow.insert_eds_detector(SETTINGS, microscope=None)
+        edax_workflow.insert_eds_detector(SETTINGS)
     assert INSERT not in rig.events
 
 
 # ----------------------------------------------------------------------
 # Retraction
 # ----------------------------------------------------------------------
-def test_retract_moves_the_detector_under_the_live_ccd(rig, no_sleep):
+def test_retract_moves_the_detector(rig, no_sleep):
     rig.script(get_eds_detector_status=["1", "1", "0"])
 
-    assert edax_workflow.retract_eds_detector(SETTINGS, microscope=None)
-    assert _between_ccd(rig.events, RETRACT)
+    assert edax_workflow.retract_eds_detector(SETTINGS)
+    assert RETRACT in rig.events
 
 
 def test_retract_proceeds_when_the_position_is_unreadable(rig, no_sleep):
     """Retraction is the safe direction, so an unknown position does not block it."""
     rig.script(get_eds_detector_status=["100", "100", "0"])
 
-    assert edax_workflow.retract_eds_detector(SETTINGS, microscope=None)
-    assert _between_ccd(rig.events, RETRACT)
+    assert edax_workflow.retract_eds_detector(SETTINGS)
+    assert RETRACT in rig.events
 
 
 def test_retract_is_a_no_op_when_already_retracted(rig):
     rig.script(get_eds_detector_status="0")
 
-    assert edax_workflow.retract_eds_detector(SETTINGS, microscope=None)
+    assert edax_workflow.retract_eds_detector(SETTINGS)
     assert RETRACT not in rig.events
-    assert "<ccd view>" not in rig.events
 
 
-def test_ccd_is_paused_when_the_move_fails(rig, no_sleep):
-    """A failed retraction must not leave the CCD illumination on."""
+def test_a_failed_retraction_raises(rig, no_sleep):
     rig.script(
         get_eds_detector_status="1",
         do_retract_eds_detector="Execution Failed",
     )
 
     with pytest.raises(Exception):
-        edax_workflow.retract_eds_detector(SETTINGS, microscope=None)
-    assert rig.events[-1] == "<ccd pause>"
+        edax_workflow.retract_eds_detector(SETTINGS)
+
+
+# ----------------------------------------------------------------------
+# EBSD map
+# ----------------------------------------------------------------------
+def test_ebsd_map_leaves_the_camera_in_and_measures_no_saturation(rig, monkeypatch):
+    """pyTriBeam retracts under the CCD; saturation needs the beam (see TODO)."""
+    rig.script()
+    seen = {}
+
+    def run_ebsd_map(ebsd, plan, **kwargs):
+        seen.update(plan=plan, kwargs=kwargs)
+        return "result"
+
+    monkeypatch.setattr(edax_workflow.mapping, "run_ebsd_map", run_ebsd_map)
+    step_settings = SimpleNamespace(
+        scan_box=None, grid_type=1, save_patterns=True, enable_eds=False
+    )
+
+    assert edax_workflow.map_ebsd(SETTINGS, step_settings, 3) == "result"
+    assert seen["plan"].retract_after is False
+    assert seen["plan"].tag == edax_workflow.mapping.slice_tag(3)
+    assert seen["kwargs"] == {}  # no motion guard, no saturation measurement
 
 
 # ----------------------------------------------------------------------
@@ -189,9 +175,9 @@ def test_ccd_is_paused_when_the_move_fails(rig, no_sleep):
 @pytest.mark.parametrize(
     "payload, expected",
     [
-        ("1", tbt.RetractableDeviceState.INSERTED),
-        ("0", tbt.RetractableDeviceState.RETRACTED),
-        ("100", tbt.RetractableDeviceState.INDERTERMINATE),
+        ("1", oem_types.RetractableDeviceState.INSERTED),
+        ("0", oem_types.RetractableDeviceState.RETRACTED),
+        ("100", oem_types.RetractableDeviceState.INDERTERMINATE),
     ],
 )
 def test_detector_state_maps_to_the_generic_states(rig, payload, expected):

@@ -24,9 +24,8 @@ The package is layered so that each layer is testable on its own:
 - :mod:`~pytribeam.external_oem.edax.workflow` -- glue between pyTriBeam's
   settings and microscope and the layers above.
 
-Only :mod:`~pytribeam.external_oem.edax.workflow` depends on AutoScript, and this
-package does not import it, so everything else imports and unit-tests on a
-machine without a microscope. Experiment code reaches EDAX through
+No module in this package imports AutoScript, so the package imports and
+unit-tests on a machine without a microscope. Experiment code reaches EDAX through
 :mod:`pytribeam.external_oem.dispatch`, never through this package directly.
 
 Examples

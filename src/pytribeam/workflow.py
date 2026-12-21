@@ -153,7 +153,7 @@ import sys
 # 3rd party module
 # Local scripts
 import pytribeam.constants as cs
-import pytribeam.external_oem.dispatch as external_devices
+import pytribeam.external_devices as external_devices
 import pytribeam.factory as factory
 import pytribeam.fib as fib
 import pytribeam.image as img

@@ -592,8 +592,7 @@ def map_eds(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EDSSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
+) -> oem_types.MapResult:
     """
     Collect one EDS map; ESPRIT saves the ``.bcf`` and a ``.bmp`` overview.
 
@@ -623,20 +622,29 @@ def map_eds(
             poll_interval_s=map_settings.poll_interval_s,
             max_wait_s=map_settings.max_wait_s,
         )
+    files = tuple(
+        str(path)
+        for path in (outputs.output_bcf_path, map_settings.output_image_path)
+        if path
+    )
+    messages = ()
     if not (outputs.output_bcf_path and Path(outputs.output_bcf_path).exists()):
-        print(
-            f"\tWARNING: Bruker EDS slice {slice_number}: no .bcf file found at "
-            f"{outputs.output_bcf_path}"
+        messages = (
+            f"WARNING: Bruker EDS slice {slice_number}: no .bcf file found at "
+            f"{outputs.output_bcf_path}",
         )
-    return True
+    return oem_types.MapResult(
+        name=f"{settings.output.run_name}_slice_{slice_number}",
+        files=files,
+        messages=messages,
+    )
 
 
 def map_ebsd(
     general_settings: tbt.GeneralSettings,
     step_settings: tbt.EBSDSettings,
     slice_number: int,
-    on_metric: Callable[[str, float], None],
-) -> bool:
+) -> oem_types.MapResult:
     """Collect one EBSD map with the step's profile and save it (scaffold)."""
     step = _step(step_settings, "EBSD")
     output = BrukerEDSOutputSettings(
@@ -657,4 +665,7 @@ def map_ebsd(
                 timeout_s=map_wait_s(step.map, MIN_EBSD_MAP_WAIT_S),
             )
         )
-    return True
+    return oem_types.MapResult(
+        name=f"{step.run_name}_slice_{slice_number}",
+        files=(str(paths["bcf_path"]),),
+    )
