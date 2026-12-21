@@ -50,6 +50,8 @@ log.position(
 - `laser_power`: append a laser-power measurement to a step-specific dataset.
 - `specimen_current`: append a specimen-current measurement to a step-specific
   dataset.
+- `external_map`: append one external OEM (EBSD/EDS) map result to a
+  step-specific dataset.
 - `yml_from_log`: extract a saved YAML configuration from an existing log file.
 
 ## Log-file layout
@@ -72,6 +74,7 @@ Experiment Settings
 01_mill/Position After
 01_laser/Laser Power Before
 01_laser/Laser Power After
+03_ebsd/External Map
 ```
 
 The exact dataset names and structured dtypes are defined in
@@ -104,12 +107,15 @@ __all__ = [
     "position",
     "laser_power",
     "specimen_current",
+    "external_map",
 ]
 
 # Default python modules
 # from functools import singledispatch
 from pathlib import Path
 import datetime
+import json
+import math
 
 # Autoscript included modules
 import numpy as np
@@ -522,6 +528,69 @@ def ebsd_camera_saturation(
         # add one row to table
         dataset.resize(dataset.shape[0] + 1, axis=0)
         dataset[-1:] = cam_sat_data
+
+
+def _seconds_or_nan(value) -> float:
+    return math.nan if value is None else float(value)
+
+
+def external_map(
+    *,
+    step_number: int,
+    step_name: str,
+    slice_number: int,
+    log_filepath: Path,
+    dataset_name: str,
+    result: tbt.MapResult,
+) -> bool:
+    """Append one external OEM map result to `{step}/{dataset_name}`.
+
+    One row per map: the vendor's map name, measured and predicted duration in
+    seconds (NaN when the vendor reports none), the files the vendor wrote and
+    its messages (each newline-separated), and every metric as a JSON object,
+    including metrics that have no dataset of their own. File paths are as the
+    vendor PC sees them; pyTriBeam does not check them.
+    """
+    print("\tLogging external map result...")
+    dataset_location = f"{step_number:02d}_{step_name}/{dataset_name}"
+    time = current_time()
+
+    with h5py.File(log_filepath, "r+") as file:
+        if dataset_location not in file:
+            maps = file.create_dataset(
+                dataset_location,
+                (0,),
+                Constants.external_map_dtype,
+                maxshape=(None,),
+            )
+            maps.attrs["Duration Units"] = np.bytes_("s")
+            maps.attrs["Predicted Duration Units"] = np.bytes_("s")
+            maps.attrs["Files"] = np.bytes_(
+                "newline-separated paths, as the vendor PC sees them"
+            )
+            maps.attrs["Messages"] = np.bytes_("newline-separated")
+            maps.attrs["Metrics"] = np.bytes_("JSON object, metric name to value")
+
+        dataset = file[dataset_location]
+        row = np.array(
+            [
+                (
+                    slice_number,
+                    result.name,
+                    _seconds_or_nan(result.duration_s),
+                    _seconds_or_nan(result.predicted_duration_s),
+                    "\n".join(str(path) for path in result.files),
+                    "\n".join(result.messages),
+                    json.dumps(dict(result.metrics), sort_keys=True),
+                    time.human_readable,
+                    time.unix,
+                )
+            ],
+            Constants.external_map_dtype,
+        )
+        dataset.resize(dataset.shape[0] + 1, axis=0)
+        dataset[-1:] = row
+    return True
 
 
 if __name__ == "__main__":

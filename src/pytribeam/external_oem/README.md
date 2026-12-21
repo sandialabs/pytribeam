@@ -19,8 +19,8 @@ step the order is:
 1. collision check for the detector (`insertable_devices.detectors_will_collide`);
 2. insert under the live chamber CCD;
 3. map: the dispatcher returns a `MapResult`, and no detector moves;
-4. log the result's metrics to the experiment HDF5, and print its files and
-   messages;
+4. log the result to the experiment HDF5 (one `External Map` row per slice,
+   plus each metric's own dataset), and print its files and messages;
 5. retract under the live chamber CCD.
 
 A map that fails raises; the experiment's abort path then retracts every
@@ -84,8 +84,12 @@ Rules every backend follows:
 - **Parameters for vendors that can't set them**: `set_*_parameters` checks
   the current state and raises `ConfigurationError` that tells the operator
   what to change in the vendor GUI.
-- **Metrics** such as average CI come back in the map's `MapResult`;
-  `external_devices` logs them to the experiment HDF5.
+- **Metrics** such as average CI come back in the map's `MapResult`.
+  `external_devices` writes every `MapResult` as one row of
+  `{step}/External Map` in the experiment HDF5: name, duration and predicted
+  duration in s (NaN when not reported), files and messages
+  (newline-separated), and all metrics as JSON. Metrics with their own dataset
+  (`Camera Saturation`, `Average CI`) are also written there.
 - **Maps never move a detector.** EDAX EBSD maps used to retract the camera at
   the end of the map; they now leave it in (`EbsdMapPlan.retract_after=False`),
   and pyTriBeam retracts it under the CCD.
@@ -521,5 +525,5 @@ carries every marker for what it needs and is skipped unless all are available:
 | Sessions | A fresh session per call is fine. |
 | Bruker HDF5 output | Dropped: ESPRIT's `.bcf` (and `.bmp` overview) per map is the data, as before. |
 | Standalone package | `external_oem` imports no AutoScript and no AutoScript-bound pyTriBeam module. Collision checks, the chamber CCD, the stage-motion check and metric logging live in `pytribeam.external_devices`. The LaserControl adapter is `adapters.tfs_laser`, because `Laser.PythonControl` imports no AutoScript. |
-| Map results | Maps return a `MapResult` (metrics, timing, files, messages) and raise on failure. pyTriBeam logs the metrics. Maps never move a detector. |
+| Map results | Maps return a `MapResult` (metrics, timing, files, messages) and raise on failure. pyTriBeam logs each result as an `External Map` row, and each known metric in its own dataset. Maps never move a detector. |
 | EDAX camera saturation | Not measured until the IPAPI is shown to put the beam on the sample without AutoScript; TODO in `edax/workflow.map_ebsd`. |

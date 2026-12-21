@@ -132,7 +132,8 @@ class FakeAdapter:
 
 @pytest.fixture
 def adapters(monkeypatch, chamber):
-    """Replace every adapter with a FakeAdapter; record calls and metric logs.
+    """Replace every adapter with a FakeAdapter; record calls, metric logs, and
+    External Map rows (``maps``).
 
     The chamber CCD and collision check are intercepted too (``chamber``).
     """
@@ -150,7 +151,13 @@ def adapters(monkeypatch, chamber):
         "ebsd_average_ci",
         lambda **kwargs: logged.append((tbt.AVERAGE_CI, kwargs)),
     )
-    return SimpleNamespace(fakes=fakes, calls=calls, logged=logged, chamber=chamber)
+    maps = []
+    monkeypatch.setattr(
+        external_devices.log, "external_map", lambda **kwargs: maps.append(kwargs)
+    )
+    return SimpleNamespace(
+        fakes=fakes, calls=calls, logged=logged, maps=maps, chamber=chamber
+    )
 
 
 def names(calls):

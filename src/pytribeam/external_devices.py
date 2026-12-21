@@ -339,7 +339,8 @@ def log_metric(
     if logger is None:
         print(
             f"\tWARNING: no log dataset is defined for metric '{name}'; "
-            f"value {value} was not logged."
+            f"value {value} is only in the "
+            f"'{Constants.external_map_dataset_name}' row."
         )
         return False
     logger(
@@ -361,7 +362,19 @@ def map_result_record(
     slice_number: int,
     result: tbt.MapResult,
 ) -> tbt.MapResult:
-    """Log a map's metrics and print its files and messages for the operator."""
+    """Log a map's result row and metrics, and print its files and messages.
+
+    The `External Map` row keeps every field of the result, so a metric with no
+    dataset of its own is still recorded there.
+    """
+    log.external_map(
+        step_number=step.number,
+        step_name=step.name,
+        slice_number=slice_number,
+        log_filepath=general_settings.log_filepath,
+        dataset_name=Constants.external_map_dataset_name,
+        result=result,
+    )
     for name, value in result.metrics.items():
         log_metric(
             general_settings=general_settings,

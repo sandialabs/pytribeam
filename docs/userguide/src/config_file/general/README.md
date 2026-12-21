@@ -44,6 +44,8 @@
 
 - **h5_log_name** (*str*): Filename for the log file that automatically stores various state information during data collection, a string. Log files are saved in the `.h5` HDF (Hierarchical Data Format) extension. The suffix `.h5` is automatically added to the end of the user-provided value (if needed), so an entry of `h5_log_name` or `h5_log_name.h5` will result in the creation of the same log file (`h5_log_name.h5`) within the experimental directory.
 
+  For each EBSD or EDS step that uses an external detector, the log holds one `External Map` row per slice, in the step's group (for example `03_ebsd/External Map`). Each row has the slice number, the map name the vendor software used, the measured and predicted map durations in seconds (NaN when the vendor does not report one), the files the vendor software wrote (one path per line, as the vendor PC sees them), the vendor's messages (one per line), and every metric the vendor reported, as a JSON object. The map data itself stays where the vendor software saved it.
+
 - **step_count** (*int*): The number of steps in the experiment, an integer. Used to validate the configuration file. Must be greater than zero and be equal to the number of steps contained in the **steps** section of the `.yml` settings as described in **[Step Settings](../steps/index.html)**. This value should auto-update when using the **[GUI](../../gui/index.html)**.
 
 ## External detector control

@@ -1,5 +1,7 @@
 ## python standard libraries
 import datetime
+import json
+import math
 from pathlib import Path
 
 # 3rd party libraries
@@ -197,3 +199,51 @@ class TestStoreLogData:
 
         assert data["Slice"][0] == slice_number
         assert data["Slice"][1] == slice_number_2
+
+
+class TestExternalMap:
+    def test_rows_keep_every_field_of_the_result(self, temp_dir):
+        log_file = temp_dir.joinpath("temp_log.h5")
+        log.create_file(path=log_file)
+        dataset_name = Constants.external_map_dataset_name
+        full = tbt.MapResult(
+            name="ebsd_1_slice_0002",
+            metrics={"average_ci": 0.85, "pattern_quality": 0.4},
+            duration_s=31.5,
+            predicted_duration_s=90.0,
+            files=("D:/p/data/a.h5oina", "D:/p/data/a.ebsp"),
+            messages=("done", "EBSD export: ok"),
+        )
+        bare = tbt.MapResult(name="ebsd_1_slice_0003")
+
+        for slice_number, result in ((2, full), (3, bare)):
+            assert log.external_map(
+                step_number=3,
+                step_name="ebsd",
+                slice_number=slice_number,
+                log_filepath=log_file,
+                dataset_name=dataset_name,
+                result=result,
+            )
+
+        with h5py.File(log_file, "r") as file:
+            dataset = file[f"03_ebsd/{dataset_name}"]
+            rows = dataset[()]
+            assert dataset.attrs["Duration Units"] == b"s"
+
+        def text(value):
+            return value.decode() if isinstance(value, bytes) else value
+
+        assert list(rows["Slice"]) == [2, 3]
+        assert text(rows["Name"][0]) == "ebsd_1_slice_0002"
+        assert rows["Duration"][0] == pytest.approx(31.5)
+        assert rows["Predicted Duration"][0] == pytest.approx(90.0)
+        assert text(rows["Files"][0]).split("\n") == list(full.files)
+        assert text(rows["Messages"][0]).split("\n") == list(full.messages)
+        assert json.loads(text(rows["Metrics"][0])) == dict(full.metrics)
+        # A vendor that reports nothing leaves NaN durations and empty text.
+        assert math.isnan(rows["Duration"][1])
+        assert math.isnan(rows["Predicted Duration"][1])
+        assert text(rows["Files"][1]) == ""
+        assert text(rows["Messages"][1]) == ""
+        assert json.loads(text(rows["Metrics"][1])) == {}

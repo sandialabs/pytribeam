@@ -15,6 +15,7 @@ pytest.importorskip("autoscript_sdb_microscope_client")
 import pytribeam.external_devices as external_devices  # noqa: E402
 import pytribeam.insertable_devices as devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
+from pytribeam.constants import Constants  # noqa: E402
 from pytribeam.external_oem.core.errors import DetectorError  # noqa: E402
 from tests.external_oem import dispatch_fakes  # noqa: E402
 from tests.external_oem.dispatch_fakes import (  # noqa: E402
@@ -303,6 +304,15 @@ def map_ebsd(settings, step_settings, slice_number=7):
     )
 
 
+def map_eds(settings, step_settings, slice_number=7):
+    return external_devices.map_eds(
+        general_settings=settings,
+        step_settings=step_settings,
+        slice_number=slice_number,
+        step=STEP,
+    )
+
+
 class TestMaps:
     def test_a_map_moves_no_detector(self, adapters):
         """Insert and retract are the workflow's, each under the CCD."""
@@ -377,6 +387,33 @@ class TestMetricLogging:
 
         assert adapters.logged == []
         assert "pattern_quality" in capsys.readouterr().out
+
+    @pytest.mark.parametrize("map_function", [map_ebsd, map_eds])
+    def test_every_map_writes_one_external_map_row(self, adapters, map_function):
+        settings = EVERY_BACKEND[BACKEND.OXFORD_AZTEC]()
+        technique = map_function.__name__[len("map_") :]
+        result = tbt.MapResult(
+            name="m_slice_7",
+            metrics={"pattern_quality": 0.4},
+            duration_s=31.0,
+            files=("D:/data/m.h5oina",),
+            messages=("note",),
+        )
+        adapters.fakes[BACKEND.OXFORD_AZTEC].returns[f"map_{technique}"] = result
+        settings_factory = ebsd_settings if technique == "ebsd" else eds_settings
+
+        assert map_function(settings, settings_factory()) == result
+
+        assert adapters.maps == [
+            {
+                "step_number": 3,
+                "step_name": "ebsd_map",
+                "slice_number": 7,
+                "log_filepath": settings.log_filepath,
+                "dataset_name": Constants.external_map_dataset_name,
+                "result": result,
+            }
+        ]
 
     def test_files_and_messages_are_shown(self, adapters, capsys):
         settings = EVERY_BACKEND[BACKEND.BRUKER_ESPRIT]()

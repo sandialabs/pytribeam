@@ -93,6 +93,11 @@ class Constants(NamedTuple):
     - `position_dtype` (`np.dtype`): Data type for position dataset.
     - `laser_power_dtype` (`np.dtype`): Data type for laser power dataset.
     - `specimen_current_dtype` (`np.dtype`): Data type for specimen current dataset.
+    - `external_map_dataset_name` (`str`): Name of the dataset for external OEM
+      (EBSD/EDS) map results, one row per slice.
+    - `external_map_dtype` (`np.dtype`): Data type for the external map dataset.
+      `Files` and `Messages` are newline-separated; `Metrics` is a JSON object;
+      a duration the vendor did not report is NaN.
     - `beam_types` (`list of str`): Types of beams (electron/ion).
     - `voltage_tol_ratio` (`float`): Tolerance ratio for voltage.
     - `current_tol_ratio` (`float`): Tolerance ratio for current.
@@ -151,6 +156,7 @@ class Constants(NamedTuple):
     specimen_current_dataset_name = "Specimen Current"
     ebsd_camera_saturation_dataset_name = "Camera Saturation"
     ebsd_average_ci_dataset_name = "Average CI"
+    external_map_dataset_name = "External Map"
     settings_dtype = np.dtype(
         [
             ("Slice", "<u4"),
@@ -200,6 +206,19 @@ class Constants(NamedTuple):
         [
             ("Slice", "<u4"),
             ("CI", "<f8"),
+            ("Timestamp", h5py.special_dtype(vlen=str)),
+            ("UNIX time", "<u8"),
+        ]
+    )
+    external_map_dtype = np.dtype(
+        [
+            ("Slice", "<u4"),
+            ("Name", h5py.special_dtype(vlen=str)),
+            ("Duration", "<f8"),
+            ("Predicted Duration", "<f8"),
+            ("Files", h5py.special_dtype(vlen=str)),
+            ("Messages", h5py.special_dtype(vlen=str)),
+            ("Metrics", h5py.special_dtype(vlen=str)),
             ("Timestamp", h5py.special_dtype(vlen=str)),
             ("UNIX time", "<u8"),
         ]
