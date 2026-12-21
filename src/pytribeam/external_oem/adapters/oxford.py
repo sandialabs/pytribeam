@@ -407,6 +407,17 @@ def map_name(run_name: str, slice_number: int) -> str:
     return f"{run_name}_slice_{slice_number:04d}"
 
 
+def site_name(slice_number: int) -> str:
+    """AZtec site that holds every map of one slice.
+
+    One site per slice bounds each `.h5oina` export: AZtec writes every
+    electron image of the map's site into an EDS export, so a single site for
+    the whole run made each export one image (6.3 MB in the simulator) larger
+    than the last.
+    """
+    return f"slice_{slice_number:04d}"
+
+
 #: Status images to request per technique. AZtec can leave an acquisition's
 #: map ids empty unless its status image was requested, and the export needs
 #: those ids.
@@ -437,6 +448,7 @@ def _map(
         config = AcquisitionConfig(
             acquisition_type=acquisition_type,
             status_images=_status_images(acquisition_type),
+            site_name=site_name(slice_number),
             project_id=project.id,
             specimen_id=specimens[0].id if specimens else None,
         )

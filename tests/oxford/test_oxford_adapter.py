@@ -389,6 +389,26 @@ class TestMaps:
         ]
         assert map_items
 
+    def test_each_slice_gets_its_own_site(self, sim):
+        """Reported: with one site for the run, each EDS export carried every
+        electron image acquired so far and grew 6.3 MB per step."""
+        oxford_adapter.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+        oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
+        for slice_number in (1, 2):
+            oxford_adapter.map_ebsd(SETTINGS, ebsd_settings(), slice_number)
+            oxford_adapter.map_eds(SETTINGS, eds_settings(), slice_number)
+
+        maps = sim.of_type(E.DataType.EBSD_MAP) + sim.of_type(E.DataType.ED_MAP)
+        sites = {}
+        for item in maps:
+            sites.setdefault(item.parent.Label, []).append(item.DataType)
+        assert sorted(sites) == ["slice_0001", "slice_0002"]
+        for types in sites.values():
+            assert sorted(types) == sorted([E.DataType.EBSD_MAP, E.DataType.ED_MAP])
+
+    def test_site_name(self):
+        assert oxford_adapter.site_name(7) == "slice_0007"
+
     def test_the_project_is_created_once_and_reused(self, sim):
         """Validate, start, and every map reuse the same AZtec project."""
         oxford_adapter.preflight_eds(SETTINGS, [eds_settings()])
