@@ -390,37 +390,40 @@ LaserControl.
 ## 6. Tests and markers
 
 ### Test files
-- `tests/test_external_oem_dispatch.py`: backend resolution, forwarding and
-  preflight sequencing, using fake adapters that record calls
-  (`tests/external_oem/dispatch_fakes.py`). The fakes build `pytribeam.types`
-  records, so the file needs AutoScript (`importorskip`).
-- `tests/test_external_devices.py`: the pyTriBeam side, on the same fakes:
-  collision check and CCD around every move, the stage-motion check,
-  retract-all, preflight step filtering, and logging each `MapResult`.
+
+Each vendor has one flat folder, `tests/edax/`, `tests/bruker/` and
+`tests/oxford/`, with every file named `test_<vendor>_*.py` and a README.
+The file name and its markers say what it needs:
+
+| Files | Markers | Covers |
+|---|---|---|
+| `test_<vendor>_<module>.py` | `detached` | the vendor wrapper's modules, against fakes or the in-process AZtec simulator |
+| `test_<vendor>_adapter.py` | `detached` | the adapter, on AutoScript-free settings stand-ins (`tests/external_oem/records.py`) |
+| `test_<vendor>_external_devices.py` | `simulated` | pyTriBeam's collision check and CCD around the adapter's moves (`chamber` fixture) |
+| `test_bruker_*_integration.py` | `bruker_hardware` | live ESPRIT simulator; skipped with `PYTRIBEAM_BRUKER_TEST_ENV=hardware` |
+| `test_<vendor>_adapter_hardware.py`, `test_edax_ipapi_hardware.py` | `<vendor>_hardware` | read-only checks against live vendor software; no AutoScript |
+| `test_<vendor>_motion_hardware.py`, `test_edax_collection_hardware.py`, `test_bruker_*_hardware.py` that move | `<vendor>_hardware`, `hardware` | detector motion and maps on the microscope PC |
+
+Cross-vendor files:
+- `tests/external_oem/test_adapter_contract.py` (detached): every adapter
+  implements the 13 contract functions with the documented signatures.
+- `tests/external_oem/test_adapter_tfs_laser.py` (detached, plus read-only
+  `laser_hardware` classes): the LaserControl adapter against a fake
+  `Laser.PythonControl` on a fake clock.
 - `tests/external_oem/test_standalone_imports.py` (detached): every
   `external_oem` module imports with AutoScript blocked.
-- `tests/external_oem/test_adapter_tfs_laser.py` (detached): the LaserControl
-  adapter against a fake `Laser.PythonControl` on a fake clock.
-- `tests/test_external_oem_settings.py`: vendor settings blocks, their
-  validation, and `resolve_backend`.
-- `tests/external_oem/test_adapter_contract.py`: every adapter implements the
-  13 contract functions with the documented signatures.
-- `tests/external_oem/test_adapter_<backend>.py`: one per adapter. The
-  `chamber` fixture records CCD-view use and can simulate a collision.
-  - **Oxford** runs end to end against `oxford.simulator.Simulator`, including
-    touch, fault, refused-connection and failed-acquisition paths.
-  - **EDAX** and **Bruker** use fake clients/controllers.
-- `tests/edax/hardware/test_edax_adapter_hardware.py`: read-only EDAX adapter
-  checks against a live IPAPI (`edax_hardware`).
-- `tests/bruker/unit/test_dispatcher_support.py`: the map timing fields and
-  the image-config setter.
-- `tests/external_oem/test_adapter_oxford_hardware.py` and
-  `tests/bruker/hardware/test_bruker_adapter_hardware.py`: read-only adapter
-  checks under the vendor marker, plus an insert/retract round trip that also
-  needs `hardware` and a motion opt-in. The round trip goes through
-  `external_devices`, so it moves under the collision check and the CCD.
-  Bruker EBSD is not covered yet (the camera positions must be measured
-  first).
+- `tests/external_oem/test_records.py` (simulated): the settings stand-ins
+  have the same fields and defaults as `pytribeam.types`.
+- `tests/test_external_oem_dispatch.py` (simulated): backend resolution,
+  forwarding and preflight sequencing, on fake adapters
+  (`tests/external_oem/dispatch_fakes.py`).
+- `tests/test_external_devices.py` (simulated): the pyTriBeam side on the
+  same fakes: collision check and CCD around every move, the stage-motion
+  check, retract-all, preflight step filtering, and logging each `MapResult`.
+- `tests/test_external_oem_settings.py` (simulated): vendor settings blocks,
+  their validation, and `resolve_backend`.
+- `tests/test_external_detector_collisions.py` (simulated): external detector
+  states in the collision checks.
 - `tests/test_marker_gating.py`: the gating rules themselves.
 
 ### Markers
@@ -431,7 +434,7 @@ carries every marker for what it needs and is skipped unless all are available:
 | Marker | Needs | Enabled when |
 |---|---|---|
 | `detached` | nothing | always |
-| `simulated` | an offline/simulated microscope | hostname in `Constants.offline_machines` |
+| `simulated` | AutoScript on an offline/simulated microscope PC | hostname in `Constants.offline_machines` |
 | `hardware` | a physical TriBeam | hostname in `Constants.microscope_machines` |
 | `laser_hardware` | TriBeam + TFS laser / LaserControl | `hardware`, and the Laser API imports |
 | `edax_hardware` | live EDAX IPAPI | `PYTRIBEAM_TEST_OEM` names `edax` |

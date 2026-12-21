@@ -1,0 +1,269 @@
+"""Tests for EBSD and EDS detector motion, state and fault handling.
+
+Uses the in-process simulator; no AZtec or AutoScript needed.
+"""
+
+import time
+
+import pytest
+
+
+from pytribeam.external_oem.oxford.enums import (
+    DeviceType,
+    InsertionPositionState,
+    OperatingMode,
+    OperatingState,
+)
+from pytribeam.external_oem.oxford.errors import (
+    DetectorError,
+    DetectorNotFoundError,
+    InterlockError,
+)
+from pytribeam.external_oem.oxford.session import AztecSession
+from pytribeam.external_oem.oxford.simulator import Simulator
+
+pytestmark = pytest.mark.detached
+
+_POLL = 0.01
+_TIMEOUT = 1.0
+
+
+def _fast_sim(**kwargs):
+    return Simulator(
+        acquisition_seconds=0.05,
+        progress_steps=2,
+        event_delay_s=0.001,
+        ebsd_speed_mm_s=100000.0,
+        eds_move_s=0.01,
+        eds_cool_s=0.01,
+        **kwargs,
+    )
+
+
+class TestEbsdInsertion:
+    def test_insert_moves_to_in_position(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            st = az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.IN
+            assert az.ebsd.is_inserted
+            assert not az.ebsd.is_retracted
+
+    def test_retract_moves_to_out_position(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            st = az.ebsd.retract(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.OUT
+            assert az.ebsd.is_retracted
+
+    def test_insert_already_inserted_is_no_op(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            # Second insert: returns immediately with IN state.
+            st = az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.IN
+
+    def test_retract_already_retracted_is_no_op(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            # Starts retracted; retract is a no-op.
+            st = az.ebsd.retract(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.OUT
+
+    def test_fault_raises_detector_error_on_insert(self):
+        sim = _fast_sim()
+        sim.ebsd.fault = True
+        with AztecSession.simulated(sim) as az:
+            with pytest.raises(DetectorError):
+                az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+    def test_touch_sensor_aborts_insert_and_sets_touching(self):
+        sim = _fast_sim()
+        sim.ebsd.touch_at_mm = 50.0  # will touch at 50 mm during insertion
+        with AztecSession.simulated(sim) as az:
+            with pytest.raises(DetectorError, match="touch"):
+                az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+        assert sim.ebsd.touching
+
+    def test_interlock_blocks_insert(self):
+        sim = _fast_sim()
+
+        def interlock(detector, action):
+            if action == "insert":
+                return False
+            return True
+
+        with AztecSession.simulated(sim, interlock=interlock) as az:
+            with pytest.raises(InterlockError):
+                az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+    def test_interlock_raising_exception_wraps_as_interlock_error(self):
+        sim = _fast_sim()
+
+        def interlock(detector, action):
+            raise ValueError("cannot insert now")
+
+        with AztecSession.simulated(sim, interlock=interlock) as az:
+            with pytest.raises(InterlockError, match="cannot insert now"):
+                az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+    def test_retract_never_calls_interlock(self):
+        sim = _fast_sim()
+
+        def interlock(detector, action):
+            raise InterlockError("interlock always fires")
+
+        with AztecSession.simulated(sim, interlock=interlock) as az:
+            # Already retracted; retract is no-op and must not call interlock.
+            st = az.ebsd.retract(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.OUT
+
+    def test_position_mm_at_fully_inserted(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert abs(az.ebsd.position_mm - sim.ebsd.in_mm) < 0.5
+
+    def test_move_to_intermediate_position(self):
+        sim = _fast_sim()
+        target_mm = 90.0
+        with AztecSession.simulated(sim) as az:
+            st = az.ebsd.move_to(target_mm, poll_interval=_POLL, timeout=_TIMEOUT)
+            assert abs(st.position_mm - target_mm) <= 0.1
+
+
+class TestEbsdTiltAndProximity:
+    def test_has_tilt_control(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            assert az.ebsd.has_tilt_control
+
+    def test_tilt_to_moves_to_target(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            st = az.ebsd.tilt_to(5.0, poll_interval=_POLL, timeout=_TIMEOUT)
+            assert abs(st.position_mm - 5.0) <= 0.1
+
+    def test_has_proximity_control(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            assert az.ebsd.has_proximity_control
+
+    def test_proximity_sensor_enabled_by_default(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            assert az.ebsd.proximity_sensor_enabled()
+
+
+class TestEbsdStatus:
+    def test_insertion_state_before_insert(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            st = az.ebsd.insertion_state()
+            assert st.state == InsertionPositionState.OUT
+            assert not st.is_touching
+            assert st.has_touch_sensor
+
+    def test_status_has_no_error(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            status = az.ebsd.status()
+            assert status.error is None
+            assert status.insertion is not None
+
+
+class TestEdsInsertion:
+    def test_insert_and_retract(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            st = az.eds.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st.state == InsertionPositionState.IN
+            assert az.eds.is_inserted
+            st2 = az.eds.retract(poll_interval=_POLL, timeout=_TIMEOUT)
+            assert st2.state == InsertionPositionState.OUT
+            assert az.eds.is_retracted
+
+    def test_fault_raises_on_insert(self):
+        sim = _fast_sim()
+        sim.eds.fault = True
+        with AztecSession.simulated(sim) as az:
+            with pytest.raises(DetectorError):
+                az.eds.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+
+class TestEdsThermal:
+    def test_starts_cold(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            ts = az.eds.thermal_state()
+            assert ts.operating_state == OperatingState.COLD
+
+    def test_cooling_when_cold_at_in_future(self):
+        sim = _fast_sim()
+        sim.eds._cold_at = time.monotonic() + 3600.0
+        with AztecSession.simulated(sim) as az:
+            ts = az.eds.thermal_state()
+            assert ts.operating_state == OperatingState.COOLING
+
+    def test_enter_standby_changes_state(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.eds.enter_standby()
+            ts = az.eds.thermal_state()
+            assert ts.operating_state == OperatingState.STANDBY
+            assert ts.operating_mode == OperatingMode.STANDBY
+
+    def test_enter_automatic_then_wait_for_cold(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.eds.enter_standby()
+            az.eds.enter_automatic()
+            ts = az.eds.wait_for_operating_state(
+                states=(OperatingState.COLD,),
+                timeout=1.0,
+                poll_interval=0.01,
+            )
+            assert ts.operating_state == OperatingState.COLD
+
+
+class TestDetectorManager:
+    def test_list_detectors_returns_ebsd_and_eds(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            infos = az.detectors.list()
+            types = {i.device_type for i in infos}
+            assert DeviceType.EBSD in types
+            assert DeviceType.ED in types
+
+    def test_no_eds_raises_not_found(self):
+        sim = _fast_sim(with_eds=False)
+        with AztecSession.simulated(sim) as az:
+            with pytest.raises(DetectorNotFoundError):
+                _ = az.eds
+
+    def test_statuses_includes_all_detectors(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            statuses = az.detectors.statuses()
+            assert len(statuses) == 2
+            assert all(s.error is None for s in statuses)
+
+    def test_retract_all(self):
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            az.eds.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+            errors = az.detectors.retract_all(timeout=_TIMEOUT)
+            assert errors == []
+            assert az.ebsd.is_retracted
+            assert az.eds.is_retracted
+
+    def test_retract_on_disconnect_retracts_before_leaving(self):
+        sim = _fast_sim()
+        az = AztecSession.simulated(sim, retract_on_disconnect=True)
+        with az:
+            az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+        # After disconnect, the hardware position should be at 0.0 (retracted).
+        assert sim.ebsd.insertion.position() < sim.ebsd.in_mm

@@ -5,10 +5,10 @@ import inspect
 
 import pytest
 
-pytest.importorskip("autoscript_sdb_microscope_client")
+import pytribeam.external_oem.dispatch as dispatch
+from pytribeam.external_oem.core import types as oem_types
 
-import pytribeam.external_oem.dispatch as dispatch  # noqa: E402
-import pytribeam.types as tbt  # noqa: E402
+pytestmark = pytest.mark.detached
 
 #: Function name -> parameter names, as documented in dispatch.py.
 CONTRACT = {
@@ -30,7 +30,7 @@ CONTRACT = {
 
 # Ids must not equal a marker name: conftest gates on keywords, which include ids.
 @pytest.fixture(
-    params=list(tbt.ExternalBackend), ids=lambda b: b.value.replace("_", "-")
+    params=list(oem_types.ExternalBackend), ids=lambda b: b.value.replace("_", "-")
 )
 def adapter(request):
     return importlib.import_module(dispatch.ADAPTER_MODULES[request.param])

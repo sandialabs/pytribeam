@@ -13,7 +13,7 @@ Simulator / ESPRIT-only smoke tests:
 ```powershell
 $env:PYTRIBEAM_BRUKER_TEST_ENV = "simulator"
 Remove-Item Env:\PYTRIBEAM_RUN_BRUKER_HARDWARE -ErrorAction SilentlyContinue
-pytest -m bruker_hardware tests/bruker/integration -rs
+pytest tests/bruker -m bruker_hardware -k integration -rs
 ```
 
 True hardware smoke tests:
@@ -21,7 +21,7 @@ True hardware smoke tests:
 ```powershell
 $env:PYTRIBEAM_BRUKER_TEST_ENV = "hardware"
 $env:PYTRIBEAM_RUN_BRUKER_HARDWARE = "1"
-pytest -m bruker_hardware tests/bruker/hardware -rs
+pytest tests/bruker -m bruker_hardware -k "not integration" -rs
 ```
 
 If in doubt, run the simulator command first. Hardware tests may move the EDS detector.
@@ -53,14 +53,16 @@ python src/pytribeam/external_oem/bruker/tools/prepare_bruker_eds_custom_step.py
 ### Test categories
 
 
-Bruker tests that need ESPRIT carry one marker, `bruker_hardware`; unit tests
-carry none. The folder says which kind a test is:
+Every Bruker test file sits directly in `tests/bruker/`. Its markers and its
+name say what it needs:
 
-| Folder | Needs | Notes |
-| --- | --- | --- |
-| `tests/bruker/unit` | nothing | Fake DLLs; always runnable. |
-| `tests/bruker/integration` | ESPRIT (normally the simulator) | Skipped when `PYTRIBEAM_BRUKER_TEST_ENV=hardware`. |
-| `tests/bruker/hardware` | true hardware | May move the EDS detector; also needs `PYTRIBEAM_BRUKER_TEST_ENV=hardware` and `PYTRIBEAM_RUN_BRUKER_HARDWARE=1`. |
+| Files | Markers | Needs | Notes |
+| --- | --- | --- | --- |
+| `test_bruker_<module>.py`, `test_bruker_adapter.py` | `detached` | nothing | Fake DLLs; always runnable. |
+| `test_bruker_external_devices.py` | `simulated` | AutoScript | pyTriBeam's collision check and CCD around the adapter, on fakes. |
+| `test_bruker_*_integration.py` | `bruker_hardware` | ESPRIT (normally the simulator) | Skipped when `PYTRIBEAM_BRUKER_TEST_ENV=hardware`. |
+| `test_bruker_adapter_hardware.py` | `bruker_hardware` | ESPRIT | Read-only. |
+| `test_bruker_*_hardware.py` that move the detector | `bruker_hardware`, `hardware` | true hardware and the TriBeam | Also needs `PYTRIBEAM_BRUKER_TEST_ENV=hardware` and `PYTRIBEAM_RUN_BRUKER_HARDWARE=1`. |
 
 `bruker_hardware` is enabled by `PYTRIBEAM_BRUKER_TEST_ENV=simulator|hardware`
 or by `PYTRIBEAM_TEST_OEM=bruker`. A test that also needs the TriBeam (for example the
@@ -101,7 +103,7 @@ PowerShell:
 ```powershell
 $env:PYTRIBEAM_BRUKER_TEST_ENV = "simulator"
 Remove-Item Env:\PYTRIBEAM_RUN_BRUKER_HARDWARE -ErrorAction SilentlyContinue
-pytest -m bruker_hardware tests/bruker/integration -rs
+pytest tests/bruker -m bruker_hardware -k integration -rs
 ```
 
 cmd.exe:
@@ -109,7 +111,7 @@ cmd.exe:
 ```bat
 set PYTRIBEAM_BRUKER_TEST_ENV=simulator
 set PYTRIBEAM_RUN_BRUKER_HARDWARE=
-pytest -m bruker_hardware tests/bruker/integration -rs
+pytest tests/bruker -m bruker_hardware -k integration -rs
 ```
 
 These tests cover, where supported by the current ESPRIT setup:
@@ -177,7 +179,7 @@ PowerShell:
 ```powershell
 $env:PYTRIBEAM_BRUKER_TEST_ENV = "hardware"
 $env:PYTRIBEAM_RUN_BRUKER_HARDWARE = "1"
-pytest -m bruker_hardware tests/bruker/hardware -rs
+pytest tests/bruker -m bruker_hardware -k "not integration" -rs
 ```
 
 cmd.exe:
@@ -185,14 +187,14 @@ cmd.exe:
 ```bat
 set PYTRIBEAM_BRUKER_TEST_ENV=hardware
 set PYTRIBEAM_RUN_BRUKER_HARDWARE=1
-pytest -m bruker_hardware tests/bruker/hardware -rs
+pytest tests/bruker -m bruker_hardware -k "not integration" -rs
 ```
 
 Recommended order:
 
 ```powershell
-pytest -m bruker_hardware tests/bruker/hardware/test_detector_motion_hardware.py -rs
-pytest -m bruker_hardware tests/bruker/hardware/test_eds_workflow_hardware.py -rs
+pytest tests/bruker/test_bruker_detector_motion_hardware.py -rs
+pytest tests/bruker/test_bruker_eds_workflow_hardware.py -rs
 ```
 
 The current hardware smoke tests perform:
@@ -211,7 +213,7 @@ Optional known-sample nonzero check:
 
 ```powershell
 $env:PYTRIBEAM_BRUKER_HARDWARE_EXPECT_NONZERO = "1"
-pytest -m bruker_hardware tests/bruker/hardware/test_eds_workflow_hardware.py -rs
+pytest tests/bruker/test_bruker_eds_workflow_hardware.py -rs
 ```
 
 Use this only when the sample should contain the requested smoke-test elements.

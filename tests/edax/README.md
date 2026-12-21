@@ -1,11 +1,13 @@
 # EDAX IPAPI test suite
 
-Tests for `pytribeam.external_oem.edax`, split into two tiers.
+Tests for `pytribeam.external_oem.edax` and the EDAX adapter. Every file sits
+directly in `tests/edax/`, named `test_edax_*.py`; its markers say what it
+needs (see **Markers** below). `*_hardware.py` files need live EDAX software.
 
 ## Unit tests — run anywhere
 
 ```
-pytest tests/edax/unit
+pytest tests/edax -m detached
 ```
 
 No AutoScript, no EDAX installation, no network. They run against `FakeIpapi`
@@ -31,7 +33,7 @@ Then, from the repository root:
 
 ```powershell
 python tests/edax/diagnose.py            # what will run, and why not
-python -m pytest tests/edax/hardware -v
+python -m pytest tests/edax -m edax_hardware -v
 ```
 
 `PYTRIBEAM_EDAX_HOST` defaults to `localhost`; set it only when APEX runs on
@@ -42,18 +44,18 @@ Shell variables work too, and win over `.env`:
 ```powershell
 # PowerShell
 $env:PYTRIBEAM_TEST_OEM = "edax"
-python -m pytest tests/edax/hardware -v
+python -m pytest tests/edax -m edax_hardware -v
 ```
 
 ```bat
 :: Command Prompt (cmd.exe)
 set PYTRIBEAM_TEST_OEM=edax
-python -m pytest tests/edax/hardware -v
+python -m pytest tests/edax -m edax_hardware -v
 ```
 
 ```bash
 # bash / zsh -- scoped to the single command
-PYTRIBEAM_TEST_OEM=edax python -m pytest tests/edax/hardware -v
+PYTRIBEAM_TEST_OEM=edax python -m pytest tests/edax -m edax_hardware -v
 ```
 
 Everything in this tier is read-only: nothing moves a detector and nothing
@@ -255,7 +257,7 @@ PYTRIBEAM_EDAX_MAP_FOLDER=D:\EDAX Data\pytribeam_hardware_test
 ```
 
 ```powershell
-python -m pytest tests/edax/hardware/test_edax_collection_hardware.py -v
+python -m pytest tests/edax/test_edax_collection_hardware.py -v
 ```
 
 Before running:
@@ -317,7 +319,11 @@ insert the EDS detector from APEX, with the chamber CCD on, first. Without
 
 ## Markers
 
-- `detached` — unit tests, always runnable.
+- `detached` — unit tests, always runnable: the wrapper modules and the
+  adapter (`test_edax_adapter.py`), against fakes.
+- `simulated` — needs AutoScript, not EDAX or the TriBeam: pyTriBeam's
+  collision check and CCD around the adapter's moves
+  (`test_edax_external_devices.py`).
 - `edax_hardware` — needs a reachable EDAX IPAPI service, but not the TriBeam:
   the read-only sweep and the adapter checks
   (`test_edax_ipapi_hardware.py`, `test_edax_adapter_hardware.py`).

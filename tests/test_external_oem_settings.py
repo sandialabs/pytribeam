@@ -20,6 +20,8 @@ import pytribeam.utilities as ut
 from pytribeam.constants import Constants
 from pytribeam.external_oem.core.errors import ConfigurationError
 
+pytestmark = pytest.mark.simulated
+
 OEM = tbt.ExternalDeviceOEM
 BACKEND = tbt.ExternalBackend
 

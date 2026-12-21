@@ -15,6 +15,8 @@ pytest.importorskip("autoscript_sdb_microscope_client")
 import pytribeam.insertable_devices as devices  # noqa: E402
 import pytribeam.types as tbt  # noqa: E402
 
+pytestmark = pytest.mark.simulated
+
 CBS = tbt.DetectorType.CBS
 EBSD = tbt.DetectorType.EBSD
 EDS = tbt.DetectorType.EDS

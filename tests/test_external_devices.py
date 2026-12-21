@@ -33,6 +33,8 @@ from tests.external_oem.dispatch_fakes import (  # noqa: E402
     step,
 )
 
+pytestmark = pytest.mark.simulated
+
 #: The recording-fake fixture (see `dispatch_fakes.adapters`).
 adapters = dispatch_fakes.adapters
 

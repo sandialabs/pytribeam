@@ -21,10 +21,9 @@ Bruker types are immutable `NamedTuple`s.
 ### Testing strategy
 Tests live in top-level `tests/` rather than beside the source.
 
-Current structure:
-- `tests/bruker/unit/`
-- `tests/bruker/integration/`
-- `tests/bruker/hardware/`
+Current structure: one flat folder, `tests/bruker/`, with every file named
+`test_bruker_*.py`. `*_integration.py` files target the ESPRIT simulator and
+`*_hardware.py` files the instrument. See `tests/bruker/README.md`.
 
 Markers:
 - `@pytest.mark.bruker_hardware` (needs ESPRIT; formerly `esprit`, `bruker_simulator`)
