@@ -364,7 +364,7 @@ class Constants(NamedTuple):
         "daasplus2132w11",
         "daasplus2134w11",
     ]
-    microscope_machines = ["HPN125v-MPC", "HPN276-MPC"]
+    microscope_machines = ["HPN125v-MPC", "HPN276-MPC", "S1094884"]
 
     # error message display constants
     default_column_count = 3  # for printing large lists of values
