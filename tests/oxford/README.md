@@ -54,8 +54,10 @@ watching the chamber CCD.
 experiment, which `pytribeam_exp` runs, and then checks the h5 log and the
 exports. See its docstring.
 
-On the microscope, use `scripts/oxford_hardware_config.py` in place of the
-`config` subcommand. It reads the current stage position and the active
-electron-beam imaging conditions, moves nothing, and writes the same
-experiment at that position. It needs `--pre-tilt-deg` and `--rotation-side`.
-Check the run with `oxford_simulator_check.py check`.
+`scripts/oxford_hardware_check.py` runs the Oxford part of that experiment
+without AutoScript, for a microscope with no AutoScript server. It calls the
+same dispatcher and adapter functions as `pytribeam_exp`: preflight, then per
+slice insert, map and retract for an EBSD step and an EDS step. It moves no
+stage, runs no collision check, shows no CCD view and writes no h5 log; the
+map results go to `<exp dir>/oxford_results.json` and are checked as `check`
+does. Detector motion needs `--allow-motion`. See its docstring.
