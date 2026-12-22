@@ -36,6 +36,7 @@ from __future__ import annotations
 # Default python modules
 import argparse
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -50,6 +51,7 @@ from pytribeam.external_oem.core import types as oem_types
 EBSD_STEP = simulator_check.EBSD_STEP
 EDS_STEP = simulator_check.EDS_STEP
 RESULTS_NAME = "oxford_results.json"
+DEBUG_LOG_NAME = "oxford_debug.log"
 
 #: Motion through the dispatcher takes the microscope object only to pass it
 #: on; no adapter uses it, and there is no AutoScript here.
@@ -129,6 +131,24 @@ def settings_build(
 # ----------------------------------------------------------------------
 # Run
 # ----------------------------------------------------------------------
+
+
+def debug_log_start(*, path: Path) -> None:
+    """Write the wrapper's log to `path`, flushed per line, so a freeze or a
+    crash still leaves every insertion state it read. The detector module logs
+    each state at DEBUG while it waits for a move."""
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s.%(msecs)03d %(name)s %(levelname)s %(message)s",
+            datefmt="%H:%M:%S",
+        )
+    )
+    handler.setLevel(logging.DEBUG)
+    wrapper = logging.getLogger("pytribeam.external_oem.oxford")
+    wrapper.setLevel(logging.DEBUG)
+    wrapper.addHandler(handler)
+    print(f"Debug log: {path}")
 
 
 def result_row(*, slice_number: int, result: oem_types.MapResult) -> Dict:
@@ -271,6 +291,7 @@ def run(args) -> int:
         return 0
 
     exp_dir.mkdir(parents=True, exist_ok=True)
+    debug_log_start(path=exp_dir / DEBUG_LOG_NAME)
     rows: Dict[str, List[Dict]] = {EBSD_STEP: [], EDS_STEP: []}
     settings = vars(args)
 

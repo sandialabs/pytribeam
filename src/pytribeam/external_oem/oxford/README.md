@@ -118,6 +118,12 @@ For simultaneous EBSD+EDS, enable *Include EDS* in AZtec's EBSD *Acquire Map Dat
   with ERROR, so the controller waits `settle_time_s` (1 s, as in the SDK sample).
 * An AutoLock change takes effect only when acquiring into a **new site**.
 * `export_*` paths are on the **AZtec PC**. `save_*` paths are local.
+* **Two-stage EBSD insert.** A camera seen on hardware (2026-12-22) makes a fast
+  move that stops at `INTERMEDIATE`, then needs a second `DriveIn` for the slow
+  move to `IN`. `EbsdDetector.insert` sends the second `DriveIn` when the camera
+  stops at `INTERMEDIATE` and can still drive in, and stops with an error after
+  `EBSD_INSERT_STAGES_MAX` (2) commands. The simulator models it with
+  `sim.ebsd.stage_mm`.
 
 ## Developing without hardware
 

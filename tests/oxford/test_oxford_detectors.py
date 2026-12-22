@@ -8,6 +8,7 @@ import time
 import pytest
 
 
+from pytribeam.external_oem.oxford import detectors
 from pytribeam.external_oem.oxford.enums import (
     DeviceType,
     InsertionPositionState,
@@ -23,6 +24,21 @@ from pytribeam.external_oem.oxford.session import AztecSession
 from pytribeam.external_oem.oxford.simulator import Simulator
 
 pytestmark = pytest.mark.detached
+
+
+def _count_drive_ins(monkeypatch, az):
+    """List that gets a 1 for every DriveIn the EBSD camera receives."""
+    control = az.ebsd._sub("InsertionControl", "insertion control")
+    calls = []
+    real = control.DriveIn
+
+    def counted():
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(control, "DriveIn", counted)
+    return calls
+
 
 _POLL = 0.01
 _TIMEOUT = 1.0
@@ -48,6 +64,35 @@ class TestEbsdInsertion:
             assert st.state == InsertionPositionState.IN
             assert az.ebsd.is_inserted
             assert not az.ebsd.is_retracted
+
+    def test_two_stage_insert_sends_a_second_drive_in(self, monkeypatch):
+        """Reported: the camera stopped at INTERMEDIATE after a fast first move,
+        pyTriBeam took that as a failed insert and retracted, and AZtec hung.
+        The camera needs a second DriveIn for the slow move in."""
+        monkeypatch.setattr(detectors, "STALL_GRACE_S", 0.05)
+        sim = _fast_sim()
+        sim.ebsd.stage_mm = 120.0
+        with AztecSession.simulated(sim) as az:
+            drive_ins = _count_drive_ins(monkeypatch, az)
+            st = az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+            assert st.state == InsertionPositionState.IN
+            assert st.position_mm == pytest.approx(sim.ebsd.in_mm)
+            assert drive_ins == [1, 1]
+
+    def test_insert_stops_after_two_drive_ins(self, monkeypatch):
+        """A camera still short of IN after the second DriveIn is an error;
+        the insert does not keep pushing it."""
+        monkeypatch.setattr(detectors, "STALL_GRACE_S", 0.05)
+        sim = _fast_sim()
+        sim.ebsd.stage_mm = 120.0
+        with AztecSession.simulated(sim) as az:
+            drive_ins = _count_drive_ins(monkeypatch, az)
+            monkeypatch.setattr(sim.ebsd, "in_mm", 170.0)  # IN is never reached
+            with pytest.raises(DetectorError, match="after 2 drive-in"):
+                az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+            assert drive_ins == [1, 1]
 
     def test_retract_moves_to_out_position(self):
         sim = _fast_sim()

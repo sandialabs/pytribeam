@@ -219,6 +219,10 @@ class SimEbsdHardware:
         self.proximity_enabled = True
         self.has_tilt = True
         self.has_proximity = True
+        #: Two-stage insert, as on a camera seen on hardware: a DriveIn from
+        #: outside this position stops here (INTERMEDIATE); the next DriveIn
+        #: goes the rest of the way. None: one DriveIn goes fully in.
+        self.stage_mm: Optional[float] = None
         #: Fault injection
         self.fault = False
         self.touch_at_mm: Optional[float] = None
@@ -373,7 +377,12 @@ class _InsertionControl:
         if self._hw.fault:
             raise SimNetError("Detector is in a fault state")
         if self._ebsd:
-            self._hw.command_insertion(self._hw.insertion.hi)
+            hw = self._hw
+            stage = hw.stage_mm
+            if stage is not None and hw.insertion.position() < stage - 1e-6:
+                hw.command_insertion(stage)
+            else:
+                hw.command_insertion(hw.insertion.hi)
         else:
             self._hw.insertion.command(self._hw.insertion.hi)
 

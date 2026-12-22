@@ -63,6 +63,14 @@ _MOVING = (
     InsertionActivity.HOMING,
 )
 _RETRACTED = (InsertionPositionState.OUT, InsertionPositionState.AUTO_RETRACTED)
+#: Most DriveIn commands one EBSD insert sends. A camera observed on hardware
+#: (2026-12-22) stops at INTERMEDIATE after a fast first move and needs a second
+#: DriveIn for the slow move in. A third stop is an error, not another command.
+EBSD_INSERT_STAGES_MAX = 2
+
+
+def _fully_in(state) -> bool:
+    return state.state == InsertionPositionState.IN and state.activity not in _MOVING
 
 
 class _Detector:
@@ -115,15 +123,24 @@ class _Detector:
         if ok is False:
             raise InterlockError("Interlock blocked %s on %s" % (action, self.name))
 
-    def _wait_motion(self, action, read, done, fault, timeout, poll, stop, stopped):
+    def _wait_motion(
+        self, action, read, done, fault, timeout, poll, stop, stopped, on_stop=None
+    ):
         """Poll ``read()`` until ``done``. Stops the detector and raises on ``fault`` or
         timeout. Counts as stalled only when the hardware *explicitly* reports
         NOT_MOVING (``stopped``) after the grace period - UNKNOWN activity is
         treated as possibly moving, so a detector that doesn't report activity
-        isn't falsely aborted."""
+        isn't falsely aborted. With ``on_stop``, a stall returns the state for the
+        caller to handle instead of raising."""
         t0 = time.monotonic()
+        last = None
         while True:
             st = read()
+            if st != last:  # each state change, for diagnosing real hardware
+                log.debug(
+                    "%s: %s at %.2f s: %s", self.name, action, time.monotonic() - t0, st
+                )
+                last = st
             if done(st):
                 log.info("%s: %s complete (%s)", self.name, action, st)
                 return st
@@ -135,6 +152,8 @@ class _Detector:
                 )
             elapsed = time.monotonic() - t0
             if elapsed > STALL_GRACE_S and stopped(st):
+                if on_stop is not None:
+                    return st
                 raise DetectorError(
                     "%s: %s stopped before reaching target (%s)"
                     % (self.name, action, st)
@@ -265,18 +284,46 @@ class EbsdDetector(_Detector):
             self._do("drive in", ctl.DriveIn)
             if not wait:
                 return self.insertion_state()
-            return self._wait_motion(
-                "insert",
-                self.insertion_state,
-                done=lambda st: (
-                    st.state == InsertionPositionState.IN and st.activity not in _MOVING
-                ),
-                fault=self._ins_fault,
-                timeout=timeout,
-                poll=poll_interval,
-                stop=ctl.Stop,
-                stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
-            )
+            start = time.monotonic()
+            stages = 1
+            while True:
+                remaining = (
+                    None if timeout is None else timeout - (time.monotonic() - start)
+                )
+                st = self._wait_motion(
+                    "insert",
+                    self.insertion_state,
+                    done=_fully_in,
+                    fault=self._ins_fault,
+                    timeout=remaining,
+                    poll=poll_interval,
+                    stop=ctl.Stop,
+                    stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
+                    on_stop=True,
+                )
+                if _fully_in(st):
+                    return st
+                # Cameras that insert in two stages (a fast move to an
+                # intermediate position, then a slow move in) stop at
+                # INTERMEDIATE after the first DriveIn and need a second one.
+                staged = (
+                    st.state == InsertionPositionState.INTERMEDIATE and st.can_drive_in
+                )
+                if not staged or stages >= EBSD_INSERT_STAGES_MAX:
+                    raise DetectorError(
+                        "%s: insert stopped before reaching target after %d drive-in "
+                        "command(s) (%s)" % (self.name, stages, st)
+                    )
+                stages += 1
+                log.info(
+                    "%s: stopped at the intermediate position (%.3f mm); "
+                    "drive-in %d of up to %d",
+                    self.name,
+                    st.position_mm,
+                    stages,
+                    EBSD_INSERT_STAGES_MAX,
+                )
+                self._do("drive in", ctl.DriveIn)
 
     def retract(
         self,

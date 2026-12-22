@@ -79,6 +79,19 @@ uv run python scripts/oxford_hardware_check.py --exp-dir C:/pytribeam_runs/oxfor
 
 ## 3. Two slices with detector motion (watch the chamber)
 
+**First run, 2026-12-22:** the EBSD camera stopped at INTERMEDIATE after its
+fast first move. pyTriBeam read that as a failed insert and retracted, then
+the script froze and the AZtec GUI crashed. The EBSD insert now sends a
+second DriveIn for the slow move in. Before rerunning step 3:
+
+- [ ] Restart AZtec, and check in its GUI that the EBSD camera is fully out.
+- [ ] Optional: record one GUI-driven insert and retract with the read-only
+      watcher, `uv run python scripts/oxford_motion_watch.py --out
+      C:/pytribeam_runs/watch_1.txt`. Stop it with Ctrl+C before step 3:
+      AZtec allows one plugin session at a time.
+- [ ] Step 3 now writes `oxford_debug.log` in the `--exp-dir`, with every
+      insertion state read during each move. Send it back with the output.
+
 Use a new `--exp-dir`; the script refuses a folder that already holds results.
 
 ```bash
