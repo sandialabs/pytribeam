@@ -53,3 +53,9 @@ watching the chamber CCD.
 `scripts/oxford_simulator_check.py` writes a 2-slice image + EBSD + EDS
 experiment, which `pytribeam_exp` runs, and then checks the h5 log and the
 exports. See its docstring.
+
+On the microscope, use `scripts/oxford_hardware_config.py` in place of the
+`config` subcommand. It reads the current stage position and the active
+electron-beam imaging conditions, moves nothing, and writes the same
+experiment at that position. It needs `--pre-tilt-deg` and `--rotation-side`.
+Check the run with `oxford_simulator_check.py check`.

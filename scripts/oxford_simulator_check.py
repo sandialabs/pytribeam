@@ -30,6 +30,7 @@ from __future__ import annotations
 
 # Default python modules
 import argparse
+import copy
 import json
 import math
 import os
@@ -116,12 +117,68 @@ def _imaging(*, dynamic_focus: bool) -> dict:
     }
 
 
-def _step_general(*, number: int, step_type: str) -> dict:
+def _step_general(*, number: int, step_type: str, stage: dict) -> dict:
     return {
         "step_number": number,
         "step_type": step_type,
         "frequency": 1,
-        "stage": _stage(),
+        "stage": stage,
+    }
+
+
+def stage_block(*, position, rotation_side: str = "fsl_mill") -> dict:
+    """The stage block for a step at `position`, a `StagePositionUser`-like
+    record (RAW coordinates, mm and degrees)."""
+    return {
+        "rotation_side": rotation_side,
+        "initial_position": {
+            "x_mm": float(position.x_mm),
+            "y_mm": float(position.y_mm),
+            "z_mm": float(position.z_mm),
+            "r_deg": float(position.r_deg),
+            "t_deg": float(position.t_deg),
+        },
+    }
+
+
+def _optional_bool(value) -> Optional[bool]:
+    return None if value is None else bool(value)
+
+
+def imaging_block(*, image_settings) -> dict:
+    """Beam, detector and scan blocks from an `ImageSettings`-like record, as
+    `factory.active_image_settings` reads them from the microscope. Enum values
+    become plain `str`, because AutoScript's can be `str` subclasses that
+    `yaml.safe_dump` refuses."""
+    beam = image_settings.beam
+    settings = beam.settings
+    detector = image_settings.detector
+    scan = image_settings.scan
+    return {
+        "beam": {
+            "type": str(beam.type.value),
+            "voltage_kv": float(settings.voltage_kv),
+            "voltage_tol_kv": float(settings.voltage_tol_kv),
+            "current_na": float(settings.current_na),
+            "current_tol_na": float(settings.current_tol_na),
+            "hfw_mm": float(settings.hfw_mm),
+            "working_dist_mm": float(settings.working_dist_mm),
+            "dynamic_focus": _optional_bool(settings.dynamic_focus),
+            "tilt_correction": _optional_bool(settings.tilt_correction),
+        },
+        "detector": {
+            "type": str(detector.type.value),
+            "mode": str(detector.mode.value),
+            "brightness": float(detector.brightness),
+            "contrast": float(detector.contrast),
+            "auto_cb": {"left": None, "top": None, "width": None, "height": None},
+        },
+        "scan": {
+            "rotation_deg": float(scan.rotation_deg),
+            "dwell_time_us": float(scan.dwell_time_us),
+            "resolution": f"{scan.resolution.width}x{scan.resolution.height}",
+        },
+        "bit_depth": int(image_settings.bit_depth),
     }
 
 
@@ -139,31 +196,56 @@ def config_build(
     slices: int,
     microscope_host: str,
     microscope_port: Optional[int],
+    slice_thickness_um: float = 2.0,
+    pre_tilt_deg: float = 36.0,
+    stage: Optional[dict] = None,
+    imaging: Optional[dict] = None,
 ) -> dict:
-    """Return the experiment config as a dictionary (config_file_version 1.2)."""
+    """Return the experiment config as a dictionary (config_file_version 1.2).
+
+    `stage` and `imaging` default to the simulated-tier test values, with
+    dynamic focus off for the image step and on for the map steps. When given
+    (read from a live microscope), every step uses them unchanged.
+    """
+
+    # Each step gets its own copy, so the YAML has no anchors (&id001).
+    def step_stage() -> dict:
+        return copy.deepcopy(stage) if stage else _stage()
+
+    def step_imaging(*, dynamic_focus: bool) -> dict:
+        return (
+            copy.deepcopy(imaging) if imaging else _imaging(dynamic_focus=dynamic_focus)
+        )
+
     steps = {
         IMAGE_STEP: {
-            "step_general": _step_general(number=1, step_type="image"),
-            **_imaging(dynamic_focus=False),
+            "step_general": _step_general(
+                number=1, step_type="image", stage=step_stage()
+            ),
+            **step_imaging(dynamic_focus=False),
         },
         EBSD_STEP: {
-            "step_general": _step_general(number=2, step_type="ebsd"),
+            "step_general": _step_general(
+                number=2, step_type="ebsd", stage=step_stage()
+            ),
             "concurrent_EDS": concurrent_eds,
             "oxford_settings": {"profile": ebsd_profile},
-            **_imaging(dynamic_focus=True),
+            **step_imaging(dynamic_focus=True),
         },
         EDS_STEP: {
-            "step_general": _step_general(number=3, step_type="eds"),
+            "step_general": _step_general(
+                number=3, step_type="eds", stage=step_stage()
+            ),
             "oxford_settings": {"profile": eds_profile},
-            **_imaging(dynamic_focus=True),
+            **step_imaging(dynamic_focus=True),
         },
     }
     return {
         "config_file_version": 1.2,
         "general": {
-            "slice_thickness_um": 2.0,
+            "slice_thickness_um": slice_thickness_um,
             "max_slice_num": slices,
-            "pre_tilt_deg": 36.0,
+            "pre_tilt_deg": pre_tilt_deg,
             "sectioning_axis": "Z",
             "stage_translational_tol_um": 0.5,
             "stage_angular_tol_deg": 0.02,
@@ -186,6 +268,18 @@ def config_build(
 
 
 def config_command(args) -> int:
+    return config_write(args=args)
+
+
+def config_write(
+    *,
+    args,
+    slice_thickness_um: float = 2.0,
+    pre_tilt_deg: float = 36.0,
+    stage: Optional[dict] = None,
+    imaging: Optional[dict] = None,
+) -> int:
+    """Check the AZtec arguments, then write `<exp dir>/<exp dir name>.yml`."""
     missing = [
         flag
         for flag, value in (
@@ -216,6 +310,10 @@ def config_command(args) -> int:
         slices=args.slices,
         microscope_host=args.microscope_host,
         microscope_port=args.microscope_port,
+        slice_thickness_um=slice_thickness_um,
+        pre_tilt_deg=pre_tilt_deg,
+        stage=stage,
+        imaging=imaging,
     )
     exp_dir.mkdir(parents=True, exist_ok=True)
     with open(config_path, "w", encoding="utf-8") as file:
@@ -430,13 +528,9 @@ def check_command(args) -> int:
 # ----------------------------------------------------------------------
 
 
-def parser_build() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-
-    config = commands.add_parser("config", help="write the experiment YAML")
+def config_arguments_add(*, parser: argparse.ArgumentParser) -> None:
+    """The AZtec, experiment-folder and connection arguments of `config`."""
+    config = parser
     config.add_argument("--exp-dir", required=True, help="new experiment folder")
     config.add_argument("--host", default=_env("PYTRIBEAM_OXFORD_HOST"))
     config.add_argument(
@@ -463,6 +557,16 @@ def parser_build() -> argparse.ArgumentParser:
     config.add_argument("--microscope-host", default="localhost")
     config.add_argument("--microscope-port", type=int, default=None)
     config.add_argument("--overwrite", action="store_true")
+
+
+def parser_build() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    config = commands.add_parser("config", help="write the experiment YAML")
+    config_arguments_add(parser=config)
     config.set_defaults(run=config_command)
 
     check = commands.add_parser("check", help="check the run's log and exports")
