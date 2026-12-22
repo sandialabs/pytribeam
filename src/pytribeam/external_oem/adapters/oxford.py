@@ -121,12 +121,18 @@ def _profile(step_settings, technique: str) -> str:
 
 
 def _acquisition_type(step_settings, *, technique: str) -> AcquisitionType:
-    """Return the AZtec acquisition type of a step (`technique` is EBSD or EDS)."""
+    """Return the AZtec acquisition type of a step (`technique` is EBSD or EDS).
+
+    Every map also acquires an electron image into the slice's site, so each
+    export holds one SEM reference image. AZtec's own post-acquisition image
+    goes to the site selected in its GUI, not to the plugin's site.
+    """
+    maps = AcquisitionType.EDS_MAP
     if technique == "EBSD":
+        maps = AcquisitionType.EBSD_MAP
         if step_settings.enable_eds:
-            return AcquisitionType.EBSD_MAP | AcquisitionType.EDS_MAP
-        return AcquisitionType.EBSD_MAP
-    return AcquisitionType.EDS_MAP
+            maps |= AcquisitionType.EDS_MAP
+    return AcquisitionType.ELECTRON_IMAGE | maps
 
 
 def _require_idle(session: AztecSession) -> None:

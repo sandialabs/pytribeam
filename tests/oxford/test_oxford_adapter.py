@@ -287,7 +287,10 @@ class TestMaps:
         ],
     )
     def test_acquisition_type(self, step, technique, expected):
-        assert oxford_adapter._acquisition_type(step, technique=technique) == expected
+        """Every map also acquires one electron image."""
+        assert oxford_adapter._acquisition_type(step, technique=technique) == (
+            AcquisitionType.ELECTRON_IMAGE | expected
+        )
 
     def test_map_name(self):
         assert oxford_adapter.map_name("ebsd_1", 7) == "ebsd_1_slice_0007"
@@ -405,6 +408,21 @@ class TestMaps:
         assert sorted(sites) == ["slice_0001", "slice_0002"]
         for types in sites.values():
             assert sorted(types) == sorted([E.DataType.EBSD_MAP, E.DataType.ED_MAP])
+
+    def test_each_map_acquires_an_electron_image_into_the_slice_site(self, sim):
+        """Reported: with per-slice sites, AZtec's own post-acquisition image
+        stayed in the GUI's site, so the exports had no electron image."""
+        oxford_adapter.insert_ebsd_camera(MICROSCOPE, SETTINGS)
+        oxford_adapter.insert_eds_detector(MICROSCOPE, SETTINGS)
+        oxford_adapter.map_ebsd(SETTINGS, ebsd_settings(enable_eds=True), 1)
+        oxford_adapter.map_eds(SETTINGS, eds_settings(), 1)
+
+        images = [
+            item.parent.Label
+            for item in sim.items
+            if item.Label.endswith("(electron image)")
+        ]
+        assert images == ["slice_0001", "slice_0001"]
 
     def test_site_name(self):
         assert oxford_adapter.site_name(7) == "slice_0007"
