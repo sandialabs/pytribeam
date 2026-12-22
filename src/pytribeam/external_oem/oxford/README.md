@@ -28,7 +28,8 @@ Only `_dotnet.py` touches .NET. Every public method takes and returns plain Pyth
 
 ## Requirements
 
-* Windows, Python ≥ 3.8 (64- or 32-bit; the DLLs are AnyCPU), .NET Framework 4.5.2+
+* Windows, Python ≥ 3.8 (64- or 32-bit; the DLLs are AnyCPU), .NET Framework 4.5.2+.
+  macOS is unverified; [MACOS_TESTING.md](MACOS_TESTING.md) lists the checks.
 * `pythonnet>=3,<4`, `numpy`
 * The AZtec **Plugin licence** enabled on the AZtec PC
 * The SDK DLLs, either installed by `AZtecPluginSDK.exe` (default
