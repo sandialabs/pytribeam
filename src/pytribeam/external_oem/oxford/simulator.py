@@ -1205,6 +1205,11 @@ class SimulatedApi:
         return float(ts.TotalSeconds)
 
     @staticmethod
+    def channel_faulted(obj) -> bool:
+        sim = getattr(obj, "_sim", None)
+        return bool(sim is not None and sim.link_down)
+
+    @staticmethod
     def dispose(obj):
         fn = getattr(obj, "Dispose", None)
         if fn:

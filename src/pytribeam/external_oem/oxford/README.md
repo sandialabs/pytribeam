@@ -124,6 +124,15 @@ For simultaneous EBSD+EDS, enable *Include EDS* in AZtec's EBSD *Acquire Map Dat
   stops at `INTERMEDIATE` and can still drive in, and stops with an error after
   `EBSD_INSERT_STAGES_MAX` (2) commands. The simulator models it with
   `sim.ebsd.stage_mm`.
+* **Detector state is pushed, not polled.** `InsertionControl.State` returns a
+  value cached from AZtec's status callbacks, so reading it makes no server call.
+  When AZtec exits, the cached state stops changing. Each poll of a motion wait
+  also reads the WCF channel's local `State` (`DotNetApi.channel_faulted`). A
+  `Faulted` or `Closed` channel raises `ConnectionLostError` without sending
+  `Stop`. The simulator models a dropped link with `sim.link_down`.
+* **`Session.IsConnected` calls the server.** It wraps `proxy.Connect()` in a
+  try/catch. `IDetectorControlClient.IsConnected()` is a server call too. Do not
+  poll either in a loop. `AztecSession.ping()` uses `Session.IsConnected`.
 
 ## Developing without hardware
 

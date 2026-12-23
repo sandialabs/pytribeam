@@ -3,6 +3,7 @@
 Uses the in-process simulator; no AZtec or AutoScript needed.
 """
 
+import threading
 import time
 
 import pytest
@@ -16,6 +17,7 @@ from pytribeam.external_oem.oxford.enums import (
     OperatingState,
 )
 from pytribeam.external_oem.oxford.errors import (
+    ConnectionLostError,
     DetectorError,
     DetectorNotFoundError,
     InterlockError,
@@ -45,15 +47,16 @@ _TIMEOUT = 1.0
 
 
 def _fast_sim(**kwargs):
-    return Simulator(
+    options = dict(
         acquisition_seconds=0.05,
         progress_steps=2,
         event_delay_s=0.001,
         ebsd_speed_mm_s=100000.0,
         eds_move_s=0.01,
         eds_cool_s=0.01,
-        **kwargs,
     )
+    options.update(kwargs)
+    return Simulator(**options)
 
 
 class TestEbsdInsertion:
@@ -93,6 +96,25 @@ class TestEbsdInsertion:
                 az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
 
             assert drive_ins == [1, 1]
+
+    def test_insert_raises_at_once_when_aztec_link_drops(self, monkeypatch):
+        """Reported: AZtec crashed 12 s into the slow insert stage; the plugin's
+        cached state stopped changing, so the insert waited 93 s for its 120 s
+        timeout, then Stop failed on the faulted channel. A dropped link must
+        raise within a few polls and must not send Stop."""
+        sim = _fast_sim(ebsd_speed_mm_s=20.0)  # 180 mm in 9 s
+        with AztecSession.simulated(sim) as az:
+            control = az.ebsd._sub("InsertionControl", "insertion control")
+            stops = []
+            monkeypatch.setattr(control, "Stop", lambda: stops.append(1))
+            threading.Timer(0.2, setattr, (sim, "link_down", True)).start()
+            t0 = time.monotonic()
+            with pytest.raises(ConnectionLostError, match="connection to AZtec"):
+                az.ebsd.insert(poll_interval=_POLL, timeout=5.0)
+            elapsed_s = time.monotonic() - t0
+
+            assert elapsed_s < 1.0  # 0.2 s to the drop, then one 0.01 s poll
+            assert stops == []
 
     def test_retract_moves_to_out_position(self):
         sim = _fast_sim()

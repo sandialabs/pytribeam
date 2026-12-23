@@ -61,6 +61,26 @@ def find_dll_dir(dll_dir=None) -> str:
     )
 
 
+ENV_LOG_DIR = "AZTEC_PLUGIN_LOG_DIR"
+
+
+def native_log_dir(*, platform: str = sys.platform, environ=None) -> str:
+    """Folder for the plugin client's own log, outside Windows.
+
+    `$AZTEC_PLUGIN_LOG_DIR` wins. Otherwise `~/Library/Logs/pytribeam` on
+    macOS, and `$XDG_STATE_HOME/pytribeam` (default `~/.local/state/pytribeam`)
+    elsewhere. On Windows the plugin keeps its own folder, so this is unused.
+    """
+    environ = os.environ if environ is None else environ
+    if environ.get(ENV_LOG_DIR):
+        return environ[ENV_LOG_DIR]
+    home = environ.get("HOME") or os.path.expanduser("~")
+    if platform == "darwin":
+        return os.path.join(home, "Library", "Logs", "pytribeam")
+    state = environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    return os.path.join(state, "pytribeam")
+
+
 def net_message(exc: BaseException) -> str:
     """Best human-readable message for a .NET (or Python) exception, including
     inner exceptions (WCF faults and type-initializer errors hide the cause there)."""
@@ -110,6 +130,8 @@ class DotNetApi:
         self.System = System
         self._Marshal = Marshal
         self._root = root
+        # Before anything uses Session: its type initializer sets up logging.
+        self._native_log_redirect()
         self.Session = root.Session
         self._RectangleRegion = root.RectangleRegion
         self._LineRegion = root.LineRegion
@@ -122,6 +144,52 @@ class DotNetApi:
         log.info("Loaded %s from %s", MAIN_ASSEMBLY, self.dll_dir)
 
     # -- loading --------------------------------------------------------------
+
+    def _native_log_redirect(self) -> None:
+        """Give the plugin's log4net a log file it can write (not on Windows).
+
+        The plugin's `Session` type initializer calls `Logger.Initialize`. That
+        creates `<CommonApplicationData>/Oxford Instruments NanoAnalysis\\Plugin\\Logs`
+        unless log4net already has a `RollingFileAppender` (read from the
+        plugin's IL, AZtec 6.1 SDK). On macOS that folder is under `/usr/share`,
+        which nobody can write, so the first `Session` call failed. Adding a
+        `RollingFileAppender` in `native_log_dir()` first makes the plugin skip
+        the folder. A failure here is only logged: `Session` then raises the
+        plugin's own error.
+        """
+        if sys.platform == "win32":
+            return
+        try:
+            self._clr.AddReference("log4net")
+            import log4net
+            from log4net.Appender import RollingFileAppender
+            from log4net.Layout import PatternLayout
+
+            assembly = self._clr.GetClrType(self._root.RectangleRegion).Assembly
+            hierarchy = self.impl(log4net.LogManager.GetRepository(assembly))
+            if any(
+                a.GetType().Name == "RollingFileAppender"
+                for a in hierarchy.GetAppenders()
+            ):
+                return
+            folder = native_log_dir()
+            os.makedirs(folder, exist_ok=True)
+            layout = PatternLayout(
+                "%date [%thread] %-5level %logger - %message%newline"
+            )
+            layout.ActivateOptions()
+            appender = RollingFileAppender()
+            appender.File = os.path.join(folder, "plugin-client-log.txt")
+            appender.AppendToFile = True
+            appender.Layout = layout
+            appender.MaxSizeRollBackups = 5
+            appender.MaximumFileSize = "1MB"
+            appender.ActivateOptions()
+            hierarchy.Root.AddAppender(appender)
+            hierarchy.Configured = True
+            log.info("AZtec plugin client log: %s", appender.File)
+        except Exception as e:  # noqa: BLE001 - Session reports the real failure
+            log.warning("Could not redirect the AZtec plugin log: %s", net_message(e))
 
     @staticmethod
     def _load_runtime(runtime):
@@ -265,6 +333,23 @@ class DotNetApi:
             self.System.IDisposable(self.impl(obj)).Dispose()
         except Exception as e:
             log.debug("Dispose of %r skipped: %s", obj, net_message(e))
+
+    def channel_faulted(self, obj) -> bool:
+        """True when the WCF channel behind a plugin client object is Faulted or
+        Closed, as after AZtec exits. Reads the channel's local ``State`` through
+        the object's private ``proxy`` field, so it makes no server call (the
+        plugin's own ``IsConnected`` calls the server). False when the state
+        cannot be read. Never raises."""
+        try:
+            target = self.impl(obj)
+            flags = self.System.Reflection.BindingFlags
+            field = target.GetType().GetField("proxy", flags.NonPublic | flags.Instance)
+            if field is None:
+                return False
+            return str(field.GetValue(target).State) in ("Faulted", "Closed")
+        except Exception as e:
+            log.debug("Channel state of %r unreadable: %s", obj, net_message(e))
+            return False
 
     def enum_type(self, py_enum_cls):
         return self._enum_types[py_enum_cls.__name__]

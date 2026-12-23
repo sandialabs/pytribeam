@@ -10,6 +10,9 @@ Safety model
 * While waiting, a FAULT / auto-retract / touch-sensor trigger stops the detector
   (where possible) and raises. On timeout the detector is stopped, then
   DetectorTimeoutError is raised.
+* Each poll also checks the WCF channel. A faulted channel (AZtec closed or
+  crashed) raises ConnectionLostError at once: AZtec stops sending state
+  updates, so the cached state would otherwise sit unchanged until the timeout.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from .enums import (
     coerce,
 )
 from .errors import (
+    ConnectionLostError,
     DetectorError,
     DetectorNotFoundError,
     DetectorTimeoutError,
@@ -135,6 +139,12 @@ class _Detector:
         t0 = time.monotonic()
         last = None
         while True:
+            if self._mgr.link_lost():
+                raise ConnectionLostError(
+                    "%s: %s - the connection to AZtec was lost after %.1f s (AZtec "
+                    "closed or crashed). Last state: %s"
+                    % (self.name, action, time.monotonic() - t0, last)
+                )
             st = read()
             if st != last:  # each state change, for diagnosing real hardware
                 log.debug(
@@ -657,6 +667,13 @@ class DetectorManager:
                 )
                 for d in list(raw)
             ]
+
+    def link_lost(self) -> bool:
+        """True when the detector-control channel to AZtec has faulted or closed.
+        A local check: no server call. False before the first detector is opened."""
+        if self._client is None:
+            return False
+        return self._api.channel_faulted(self._client)
 
     def list(self, device_type: Optional[DeviceType] = None) -> List[DetectorInfo]:
         """All available detectors, optionally filtered by type."""

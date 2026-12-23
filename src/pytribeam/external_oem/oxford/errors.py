@@ -23,6 +23,10 @@ class NotConnectedError(AztecConnectionError):
     """An operation needs a live session but the session is not connected."""
 
 
+class ConnectionLostError(AztecConnectionError):
+    """The link to AZtec dropped during an operation (AZtec closed or crashed)."""
+
+
 class AcquisitionError(AztecError):
     """An acquisition could not be started, or finished in an error state."""
 
