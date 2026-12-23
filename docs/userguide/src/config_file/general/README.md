@@ -91,7 +91,7 @@ AZtec keeps the project in its own subfolder, so the files end up in:
 ```
 
 Preflight creates the project, or reopens it when the experiment is validated again or resumed, so a project name is never used twice by mistake. To start a fresh project, use a new **project_name**. Every map is acquired into the project and exported to `.h5oina` in its `data` folder, next to the `.ebsp` pattern file AZtec saves for EBSD maps, so AZtecCrystal pairs them.
-- **dll_dir** (*str*, optional): Folder holding the AZtec plugin SDK DLLs; blank to use the `AZTEC_PLUGIN_DIR` environment variable.
+- **dll_dir** (*str*, optional): Folder holding the AZtec plugin SDK DLLs; blank to use the `AZTEC_PLUGIN_DIR` environment variable. On macOS, see **[Oxford AZtec from macOS](../../installation/index.html#oxford-aztec-from-macos)**.
 
 ### Bruker_settings
 

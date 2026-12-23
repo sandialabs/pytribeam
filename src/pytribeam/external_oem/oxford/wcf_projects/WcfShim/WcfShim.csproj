@@ -1,0 +1,28 @@
+<!-- A System.ServiceModel shim for the AZtec plugin on CoreCLR. See Shim.cs
+     and oxford/MACOS_TESTING.md (stage 3b). Built by
+     `python -m pytribeam.external_oem.oxford.coreclr`. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>System.ServiceModel</AssemblyName>
+    <RootNamespace>WcfShim</RootNamespace>
+    <AssemblyVersion>4.0.0.0</AssemblyVersion>
+    <FileVersion>4.0.0.0</FileVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Must match WcfHost, so the shim and the packages are one WCF build. -->
+    <WcfVersion Condition="'$(WcfVersion)' == ''">*</WcfVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.ServiceModel.Primitives" Version="$(WcfVersion)" Aliases="WCF" />
+    <PackageReference Include="System.ServiceModel.NetTcp" Version="$(WcfVersion)" Aliases="WCF" />
+  </ItemGroup>
+  <!-- The packages may ship their own System.ServiceModel.dll facade. It has
+       this assembly's name, so drop it from the compiler's references. -->
+  <Target Name="DropPackageFacade" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)"
+                     Condition="'%(Filename)' == 'System.ServiceModel'" />
+    </ItemGroup>
+  </Target>
+</Project>

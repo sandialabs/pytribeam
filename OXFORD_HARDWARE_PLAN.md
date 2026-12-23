@@ -4,6 +4,62 @@ This session tests pyTriBeam's Oxford code path against real AZtec and real
 detectors. The microscope has no AutoScript server, so nothing in this plan
 connects to the TriBeam.
 
+## Open: AZtec crashes during the slow insert stage (on hold, 2026-12-23)
+
+**Observed.** On 2026-12-22, step 3 crashed AZtec on every try. The best-logged
+run, from the AZtec log (`log-file.txt`) and `oxford_debug.log`:
+
+| Event | AZtec clock | pyTriBeam clock |
+|---|---|---|
+| First `DriveIn`, fast stage | 12:40:07.9 | 12:41:48.0 |
+| Camera stops at INTERMEDIATE, 150.84 mm | 12:40:22.2 | ~12:42:02 |
+| Second `DriveIn`, slow stage (~0.7 mm/s) | 12:40:24.5 | 12:42:04.8 |
+| AZtec terminates / last state, 159.3 mm | 12:40:36.7 | 12:42:16.9 |
+
+The AZtec PC clock runs about 100 s behind the pyTriBeam PC.
+
+**Where AZtec dies.** AZtec's own timer
+`SaturnInsertionControlHelper.PositionUpdateTimerCallback` reads
+`Insertion/Position` and gets `FaultException: Failed to get object id`. The
+exception is not caught, so AZtec terminates (`IsTerminating = True`). Ten
+threads fail within 23 ms. pyTriBeam made no server call in the 12 s before the
+crash: reading `InsertionControl.State` returns a cached value.
+
+**Ruled out.** Inserting from the AZtec GUI never fails. The read-only watcher
+(`oxford_motion_watch.py`, one plugin session) watched a GUI insert without a
+failure. Only `oxford_hardware_check.py` has crashed AZtec.
+
+**Hypothesis (unconfirmed): AZtec leaks helpers from closed plugin sessions.**
+The adapter opens one plugin session per call. The AZtec log shows 11 sessions
+before the insert, each setting up AZtec's detector connections (4 named-pipe
+proxies, 5 EBSD interlock resets). Every proximity transition during the insert
+is then logged 12 times (11 sessions + the GUI), not once.
+
+**Next test on hardware (no motion from pyTriBeam).** Restart AZtec first.
+
+1. Insert and retract from the GUI. Count `UpdateProximityStateTransition
+   AutoOnStart` lines per move in the AZtec log. Expect 1.
+2. Open and close 10 read-only sessions:
+   ```
+   python -c "from pytribeam.external_oem.oxford.session import AztecSession as S
+   for i in range(10):
+       with S(host='192.168.0.3', port=22201, dll_dir='C:/Users/apolon/Oxford_plugin') as az: print(i, az.ebsd.insertion_state().state)"
+   ```
+3. Insert from the GUI and count again. About 11 per move confirms the leak.
+   Retract during the fast first stage: every crash so far was in the slow stage.
+
+**If confirmed.** Keep one `AztecSession` for the whole run in
+`adapters/oxford.py`, reconnecting only after a fault. Report to Oxford:
+AZtec 6.4.9690.6, plugin client 6.1.8451.1, and the uncaught exception above.
+Ask whether a 6.4 plugin client exists.
+
+**Done since.** A motion wait now raises `ConnectionLostError` on the next poll
+when the WCF channel faults, instead of waiting out the 120 s timeout (the
+crash run waited 93 s, then `Stop` failed). Unverified on hardware: if the
+channel state cannot be read, the old timeout applies. On the next crash,
+check that the error comes within 0.25 s of the last state line in
+`oxford_debug.log`.
+
 ## What this session covers, and what it does not
 
 Covered:

@@ -5,6 +5,7 @@ Uses the in-process simulator; no AZtec or AutoScript needed.
 
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +21,7 @@ from pytribeam.external_oem.oxford.errors import (
     ConnectionLostError,
     DetectorError,
     DetectorNotFoundError,
+    DetectorTimeoutError,
     InterlockError,
 )
 from pytribeam.external_oem.oxford.session import AztecSession
@@ -40,6 +42,32 @@ def _count_drive_ins(monkeypatch, az):
 
     monkeypatch.setattr(control, "DriveIn", counted)
     return calls
+
+
+class _StaleInsertionControl:
+    """The plugin's cached insertion control, with its last callback lost.
+
+    Once the camera is fully in, `State` keeps returning the update before it:
+    stopped at INTERMEDIATE just short of IN, as seen on macOS (2026-12-23).
+    """
+
+    def __init__(self, real, *, stale_mm):
+        self._real = real
+        self._stale_mm = stale_mm
+        self.DriveIn = real.DriveIn
+        self.DriveOut = real.DriveOut
+        self.Stop = real.Stop
+
+    @property
+    def State(self):
+        state = self._real.State
+        if state.State != InsertionPositionState.IN:
+            return state
+        stale = SimpleNamespace(**vars(state))
+        stale.Position = self._stale_mm
+        stale.State = InsertionPositionState.INTERMEDIATE
+        stale.CanDriveIn = True
+        return stale
 
 
 _POLL = 0.01
@@ -115,6 +143,46 @@ class TestEbsdInsertion:
 
             assert elapsed_s < 1.0  # 0.2 s to the drop, then one 0.01 s poll
             assert stops == []
+
+    def test_timeout_does_not_wait_on_a_stop_that_never_returns(self, monkeypatch):
+        """Reported on macOS: after the insert timeout, Stop waited 600 s for a
+        reply that never came, and Ctrl+C did nothing. The timeout must raise
+        after STOP_WAIT_S, not after Stop returns."""
+        monkeypatch.setattr(detectors, "STOP_WAIT_S", 0.1)
+        sim = _fast_sim(ebsd_speed_mm_s=20.0)  # 180 mm in 9 s
+        release = threading.Event()
+        with AztecSession.simulated(sim) as az:
+            control = az.ebsd._sub("InsertionControl", "insertion control")
+            monkeypatch.setattr(control, "Stop", lambda: release.wait(5.0))
+            t0 = time.monotonic()
+            try:
+                with pytest.raises(DetectorTimeoutError):
+                    az.ebsd.insert(poll_interval=_POLL, timeout=0.2)
+                elapsed_s = time.monotonic() - t0
+            finally:
+                release.set()
+
+            assert elapsed_s < 1.0  # 0.2 s timeout + 0.1 s stop wait
+
+    def test_insert_asks_aztec_before_trusting_a_stopped_cache(self, monkeypatch):
+        """Reported on macOS: the cached state stopped at INTERMEDIATE, 249.3 mm,
+        while AZtec had the camera IN at 250 mm. pyTriBeam sent a second DriveIn
+        and then failed. The stop must be checked against AZtec directly."""
+        monkeypatch.setattr(detectors, "STALL_GRACE_S", 0.05)
+        sim = _fast_sim()
+        with AztecSession.simulated(sim) as az:
+            real = az.ebsd._sub("InsertionControl", "insertion control")
+            stale = _StaleInsertionControl(real, stale_mm=sim.ebsd.in_mm - 0.7)
+            monkeypatch.setattr(
+                az.ebsd, "_ctrl", SimpleNamespace(InsertionControl=stale)
+            )
+            drive_ins = _count_drive_ins(monkeypatch, az)
+
+            st = az.ebsd.insert(poll_interval=_POLL, timeout=_TIMEOUT)
+
+            assert st.state == InsertionPositionState.IN
+            assert st.position_mm == pytest.approx(sim.ebsd.in_mm)
+            assert drive_ins == [1]
 
     def test_retract_moves_to_out_position(self):
         sim = _fast_sim()

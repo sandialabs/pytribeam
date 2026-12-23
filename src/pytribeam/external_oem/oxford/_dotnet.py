@@ -22,8 +22,9 @@ import logging
 import os
 import sys
 import uuid
-from typing import Iterable, Optional
+from typing import Iterable, List, Optional
 
+from . import coreclr
 from . import enums as py_enums
 from .errors import DotNetUnavailableError
 from .models import LineRegion, RectangleRegion
@@ -62,6 +63,25 @@ def find_dll_dir(dll_dir=None) -> str:
 
 
 ENV_LOG_DIR = "AZTEC_PLUGIN_LOG_DIR"
+#: Folders searched for assemblies before the plugin folder, in order,
+#: separated by os.pathsep. Overrides the folders built by `coreclr`.
+ENV_WCF_DIRS = "AZTEC_WCF_DIRS"
+
+
+def wcf_dirs(*, environ=None, platform: str = sys.platform, root=None) -> List[str]:
+    """Assembly folders to search before the plugin folder, in order.
+
+    `$AZTEC_WCF_DIRS` wins, with `~` expanded and empty entries dropped.
+    Otherwise the folders `python -m pytribeam.external_oem.oxford.coreclr`
+    built (shim first), when they exist. Empty on Windows, where .NET
+    Framework brings its own WCF.
+    """
+    environ = os.environ if environ is None else environ
+    raw = environ.get(ENV_WCF_DIRS) or ""
+    chosen = [os.path.expanduser(d) for d in raw.split(os.pathsep) if d]
+    if chosen:
+        return chosen
+    return coreclr.build_dirs_default(platform=platform, environ=environ, root=root)
 
 
 def native_log_dir(*, platform: str = sys.platform, environ=None) -> str:
@@ -110,10 +130,15 @@ class DotNetApi:
         try:
             import clr  # noqa: F401  (pythonnet)
 
+            # pythonnet resolves dependencies (log4net, WCF) from sys.path, in
+            # order. The WCF folders go first so the plugin binds to the shim's
+            # System.ServiceModel, not to a facade from the WCF packages.
+            extra = [d for d in wcf_dirs() if d not in sys.path]
+            sys.path[:0] = extra
+            if extra:
+                log.info("Assembly folders from $%s: %s", ENV_WCF_DIRS, extra)
             if self.dll_dir not in sys.path:
-                sys.path.append(
-                    self.dll_dir
-                )  # pythonnet resolves dependencies (log4net) from sys.path
+                sys.path.append(self.dll_dir)
             clr.AddReference(MAIN_ASSEMBLY)
             import System
             from System.Runtime.InteropServices import Marshal
@@ -204,6 +229,10 @@ class DotNetApi:
             raise DotNetUnavailableError(
                 "pythonnet is not installed (pip install 'pythonnet>=3,<4')."
             ) from e
+        if not runtime:
+            runtime = coreclr.runtime_default()
+            if runtime:
+                log.info("Using CoreCLR with %s", runtime[1]["runtime_config"])
         if runtime:
             try:
                 if isinstance(runtime, str):

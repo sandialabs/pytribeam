@@ -88,6 +88,37 @@ which should generate the following output:
 > {{#include ../generated/cli/pytribeam-info.txt}}
 > ```
 
+## Oxford AZtec from macOS
+
+pyTriBeam can drive Oxford AZtec from a Mac, over the network. AZtec itself
+stays on its Windows PC. The AZtec plugin DLLs are built for .NET Framework.
+On a Mac they run on Microsoft's .NET 8 runtime (CoreCLR), which needs two
+extra pieces: the .NET WCF client packages, and a small `System.ServiceModel`
+shim that pyTriBeam builds.
+
+1. Install the .NET 8 SDK (`brew install --cask dotnet-sdk`), and check it
+   with `dotnet --list-sdks`.
+2. Build the pieces, once per Mac:
+
+   ```bash
+   uv run python -m pytribeam.external_oem.oxford.coreclr
+   ```
+
+   This writes to `~/Library/Application Support/pytribeam/aztec_coreclr`
+   (`$AZTEC_CORECLR_DIR` overrides it). It prints the WCF package versions it
+   used. Run it again to rebuild, for example after a .NET update.
+3. Point **Oxford_settings** / **dll_dir** at a copy of the AZtec plugin SDK
+   DLLs (`OINA.Plugin.AcquisitionClient.dll` and its neighbours).
+
+pyTriBeam then picks the runtime and the built folders by itself. The
+**project_folder** is a path on the AZtec PC, and it must already exist there:
+pyTriBeam cannot create a folder on another computer.
+
+Verified on 2026-12-23 against AZtec 6.1 in simulation: connect, preflight,
+EBSD insert, one map with its export, and retract.
+`src/pytribeam/external_oem/oxford/MACOS_TESTING.md` lists the checks and
+the reasons for each piece.
+
 ## Test Validation
 
 If you are interested in running the test suite on your hardware, see additional instructions here: [Running Tests](./running_tests.md).

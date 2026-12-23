@@ -29,7 +29,11 @@ Only `_dotnet.py` touches .NET. Every public method takes and returns plain Pyth
 ## Requirements
 
 * Windows, Python ≥ 3.8 (64- or 32-bit; the DLLs are AnyCPU), .NET Framework 4.5.2+.
-  macOS is unverified; [MACOS_TESTING.md](MACOS_TESTING.md) lists the checks.
+  macOS runs on CoreCLR (verified 2026-12-23 against AZtec 6.1 in simulation,
+  through a full map). Install the .NET 8 SDK, then run
+  `python -m pytribeam.external_oem.oxford.coreclr` once; it builds the WCF
+  client packages and a `System.ServiceModel` shim, which pyTriBeam then finds
+  by itself. [MACOS_TESTING.md](MACOS_TESTING.md) has the checks and reasons.
 * `pythonnet>=3,<4`, `numpy`
 * The AZtec **Plugin licence** enabled on the AZtec PC
 * The SDK DLLs, either installed by `AZtecPluginSDK.exe` (default
@@ -130,6 +134,16 @@ For simultaneous EBSD+EDS, enable *Include EDS* in AZtec's EBSD *Acquire Map Dat
   also reads the WCF channel's local `State` (`DotNetApi.channel_faulted`). A
   `Faulted` or `Closed` channel raises `ConnectionLostError` without sending
   `Stop`. The simulator models a dropped link with `sim.link_down`.
+* **The status callback calls the server.** `EbsdInsertionControl.OnStatusChanged`
+  calls `CanInsertTo` before it stores each new state. The callbacks are marked
+  `ConcurrencyMode.Reentrant`. On CoreCLR that stalled all replies for the
+  plugin's 600 s `SendTimeout`; the macOS shim switches to `Multiple`
+  ([MACOS_TESTING.md](MACOS_TESTING.md), stages 3 and 7). A Stop after a fault
+  or timeout waits at most `STOP_WAIT_S` (10 s) on any platform.
+* **The cached state can be stale.** With callbacks in parallel, an older
+  update can land after a newer one. Before a move counts as stopped short,
+  the motion wait reads the state from AZtec (`insertion_state(fresh=True)`,
+  which opens a second control whose constructor asks the server).
 * **`Session.IsConnected` calls the server.** It wraps `proxy.Connect()` in a
   try/catch. `IDetectorControlClient.IsConnected()` is a server call too. Do not
   poll either in a loop. `AztecSession.ping()` uses `Session.IsConnected`.

@@ -27,7 +27,8 @@ dependencies = [
     "pandas",
     "colorama",
     "importlib_resources; python_version < '3.9'",
-    "pythonnet>=3.0,<4; sys_platform == 'win32'",
+    # Windows: .NET Framework. macOS: CoreCLR, for Oxford AZtec (oxford/coreclr.py).
+    "pythonnet>=3.0,<4; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]

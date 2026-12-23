@@ -1,0 +1,18 @@
+<!-- Collects the CoreCLR WCF client packages the AZtec plugin needs, for
+     `dotnet publish`. It has no code of its own. Built by
+     `python -m pytribeam.external_oem.oxford.coreclr`. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- "*" is the latest stable release, as `dotnet add package` picks.
+         Pass -p:WcfVersion=<version> (the setup's wcf_version) to pin it. -->
+    <WcfVersion Condition="'$(WcfVersion)' == ''">*</WcfVersion>
+    <Log4netVersion Condition="'$(Log4netVersion)' == ''">*</Log4netVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.ServiceModel.Primitives" Version="$(WcfVersion)" />
+    <PackageReference Include="System.ServiceModel.NetTcp" Version="$(WcfVersion)" />
+    <PackageReference Include="System.ServiceModel.Duplex" Version="$(WcfVersion)" />
+    <PackageReference Include="log4net" Version="$(Log4netVersion)" />
+  </ItemGroup>
+</Project>

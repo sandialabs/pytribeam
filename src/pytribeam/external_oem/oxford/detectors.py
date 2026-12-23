@@ -60,6 +60,11 @@ DEFAULT_POLL_S = 0.25
 #: After a command, how long a NOT_MOVING activity is tolerated before the
 #: motion counts as stalled (the hardware may not report motion instantly).
 STALL_GRACE_S = 3.0
+#: Longest a fault/timeout Stop may hold the caller. The plugin's WCF calls
+#: wait up to 600 s (its SendTimeout) for a reply. When the channel is stuck,
+#: as seen on macOS on 2026-12-23, a plain Stop held the main thread, and
+#: Ctrl+C, for those 600 s. The abandoned call finishes or fails on its own.
+STOP_WAIT_S = 10.0
 _MOVING = (
     InsertionActivity.MOVING_IN,
     InsertionActivity.MOVING_OUT,
@@ -128,14 +133,30 @@ class _Detector:
             raise InterlockError("Interlock blocked %s on %s" % (action, self.name))
 
     def _wait_motion(
-        self, action, read, done, fault, timeout, poll, stop, stopped, on_stop=None
+        self,
+        action,
+        read,
+        done,
+        fault,
+        timeout,
+        poll,
+        stop,
+        stopped,
+        on_stop=None,
+        refresh=None,
     ):
         """Poll ``read()`` until ``done``. Stops the detector and raises on ``fault`` or
         timeout. Counts as stalled only when the hardware *explicitly* reports
         NOT_MOVING (``stopped``) after the grace period - UNKNOWN activity is
         treated as possibly moving, so a detector that doesn't report activity
         isn't falsely aborted. With ``on_stop``, a stall returns the state for the
-        caller to handle instead of raising."""
+        caller to handle instead of raising.
+
+        ``read`` returns the state the plugin caches from AZtec's callbacks.
+        Callbacks can be stored out of order (seen on macOS, 2026-12-23: the
+        cache said INTERMEDIATE at 249.3 mm while AZtec had the camera IN at
+        250 mm). So before a stall counts, ``refresh()`` asks AZtec directly,
+        and that answer decides: done, still moving, or stopped."""
         t0 = time.monotonic()
         last = None
         while True:
@@ -161,6 +182,19 @@ class _Detector:
                     "%s: %s aborted - %s (%s)" % (self.name, action, reason, st)
                 )
             elapsed = time.monotonic() - t0
+            if elapsed > STALL_GRACE_S and stopped(st) and refresh is not None:
+                st = refresh()
+                log.debug(
+                    "%s: %s at %.2f s, read from AZtec: %s",
+                    self.name,
+                    action,
+                    time.monotonic() - t0,
+                    st,
+                )
+                last = st
+                if done(st):
+                    log.info("%s: %s complete (%s)", self.name, action, st)
+                    return st
             if elapsed > STALL_GRACE_S and stopped(st):
                 if on_stop is not None:
                     return st
@@ -177,10 +211,24 @@ class _Detector:
             time.sleep(poll)
 
     def _try_stop(self, stop):
-        try:
-            stop()
-        except Exception:
-            log.exception("%s: stop after fault/timeout failed", self.name)
+        """Send Stop on a worker thread; wait at most STOP_WAIT_S. Never raises."""
+
+        def send():
+            try:
+                stop()
+            except Exception:
+                log.exception("%s: stop after fault/timeout failed", self.name)
+
+        worker = threading.Thread(target=send, name="%s stop" % self.name, daemon=True)
+        worker.start()
+        worker.join(STOP_WAIT_S)
+        if worker.is_alive():
+            log.error(
+                "%s: stop sent, but AZtec did not reply within %.0f s; the "
+                "connection may be blocked. Check the detector in AZtec.",
+                self.name,
+                STOP_WAIT_S,
+            )
 
     def _do(self, what, fn, *args):
         with translate(self._api, DetectorError, "%s %s" % (self.name, what)):
@@ -204,9 +252,17 @@ class EbsdDetector(_Detector):
 
     # -- state ------------------------------------------------------------------
 
-    def insertion_state(self) -> EbsdInsertionState:
-        ctl = self._sub("InsertionControl", "insertion control")
-        s = self._do("read insertion state", lambda: ctl.State)
+    def insertion_state(self, *, fresh: bool = False) -> EbsdInsertionState:
+        """The insertion state the plugin cached from AZtec's callbacks.
+
+        ``fresh=True`` asks AZtec now instead (one server call), for decisions
+        that must not rest on a callback stored out of order.
+        """
+        if fresh:
+            s = self._mgr.insertion_status_read(detector=self)
+        else:
+            ctl = self._sub("InsertionControl", "insertion control")
+            s = self._do("read insertion state", lambda: ctl.State)
         return EbsdInsertionState(
             position_mm=float(s.Position),
             activity=coerce(InsertionActivity, s.Activity),
@@ -308,6 +364,7 @@ class EbsdDetector(_Detector):
                     timeout=remaining,
                     poll=poll_interval,
                     stop=ctl.Stop,
+                    refresh=lambda: self.insertion_state(fresh=True),
                     stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
                     on_stop=True,
                 )
@@ -365,6 +422,7 @@ class EbsdDetector(_Detector):
                 timeout=timeout,
                 poll=poll_interval,
                 stop=ctl.Stop,
+                refresh=lambda: self.insertion_state(fresh=True),
                 stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
             )
 
@@ -478,9 +536,13 @@ class EdsDetector(_Detector):
     def has_thermal_control(self) -> bool:
         return getattr(self._ctrl, "ThermalControl", None) is not None
 
-    def insertion_state(self) -> EdInsertionState:
-        ctl = self._sub("InsertionControl", "insertion control")
-        s = self._do("read insertion state", lambda: ctl.State)
+    def insertion_state(self, *, fresh: bool = False) -> EdInsertionState:
+        """The cached insertion state; ``fresh=True`` asks AZtec now."""
+        if fresh:
+            s = self._mgr.insertion_status_read(detector=self)
+        else:
+            ctl = self._sub("InsertionControl", "insertion control")
+            s = self._do("read insertion state", lambda: ctl.State)
         return EdInsertionState(
             activity=coerce(InsertionActivity, s.Activity),
             state=coerce(InsertionPositionState, s.State),
@@ -558,6 +620,7 @@ class EdsDetector(_Detector):
                 timeout=timeout,
                 poll=poll_interval,
                 stop=ctl.Stop,
+                refresh=lambda: self.insertion_state(fresh=True),
                 stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
             )
 
@@ -590,6 +653,7 @@ class EdsDetector(_Detector):
                 timeout=timeout,
                 poll=poll_interval,
                 stop=ctl.Stop,
+                refresh=lambda: self.insertion_state(fresh=True),
                 stopped=lambda st: st.activity == InsertionActivity.NOT_MOVING,
             )
 
@@ -667,6 +731,25 @@ class DetectorManager:
                 )
                 for d in list(raw)
             ]
+
+    def insertion_status_read(self, *, detector: "_Detector"):
+        """The detector's insertion status, read from AZtec now.
+
+        Opens a second native control for the detector. Its constructor asks
+        AZtec for the status (``EbsdInsertionStatus`` in the plugin's IL), so
+        the answer does not depend on callbacks. The control is disposed after.
+        """
+        client = self._native()
+        with translate(self._api, DetectorError, "Read %s status" % detector.name):
+            if isinstance(detector, EbsdDetector):
+                control = client.Ebsd(detector._native_id)
+            else:
+                control = client.Ed(detector._native_id)
+            try:
+                return control.InsertionControl.State
+            finally:
+                self._api.dispose(control.InsertionControl)
+                self._api.dispose(control)
 
     def link_lost(self) -> bool:
         """True when the detector-control channel to AZtec has faulted or closed.
